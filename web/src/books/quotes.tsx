@@ -343,17 +343,32 @@ function Note({ quote: q }: { quote: Quote }) {
   )
 }
 
-function QuoteActions({ quote: q, onClose }: { quote: Quote; onClose: () => void }) {
+export function QuoteActions({ quote: q, onClose }: { quote: Quote; onClose: () => void }) {
   const qc = useQueryClient()
   const { data: you } = useQuery(allowanceQuery)
   const origin = useOrigin()
   const [to, setTo] = useState<Person[]>([])
+  const [sending, setSending] = useState(false)
   const act = async (f: () => Promise<unknown>) => {
     try {
       await f()
       refresh(qc)
     } catch (e) {
       toastError(e)
+    }
+  }
+  const share = async () => {
+    const sent = to
+    if (sent.length === 0 || sending) return
+    setSending(true)
+    try {
+      await act(async () => {
+        await request(ShareQuote, { id: q.id, users: sent.map((p) => p.id) })
+        toast({ title: `Sent to ${sent.length === 1 ? sent[0].username : `${sent.length} people`}`, tone: 'ok' })
+        setTo((current) => (current === sent ? [] : current))
+      })
+    } finally {
+      setSending(false)
     }
   }
   const text = q.quote?.text ?? ''
@@ -369,17 +384,7 @@ function QuoteActions({ quote: q, onClose }: { quote: Quote; onClose: () => void
         <div className="flex items-center gap-2">
           <SendTo value={to} onChange={setTo} />
           {to.length > 0 && (
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() =>
-                void act(async () => {
-                  await request(ShareQuote, { id: q.id, users: to.map((p) => p.id) })
-                  toast({ title: `Sent to ${to.length === 1 ? to[0].username : `${to.length} people`}`, tone: 'ok' })
-                  setTo([])
-                })
-              }
-            >
+            <Button variant="primary" size="sm" disabled={sending} onClick={() => void share()}>
               Send
             </Button>
           )}
