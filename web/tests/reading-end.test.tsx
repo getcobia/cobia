@@ -6,7 +6,7 @@ import { createProgressSaver } from '@cobia/shared/books'
 import { ReadingEnd } from '../src/books/ReadingEnd'
 
 test('a one-screen book only saves on request and reopens finished', () => {
-  const save = mock(async (_position: number) => {})
+  const save = mock(async (_position: number, _at: number) => {})
   const saver = createProgressSaver(save)
   const props = { length: 42, saver }
   const action = ReadingEnd({ ...props, finished: false })
@@ -15,12 +15,13 @@ test('a one-screen book only saves on request and reopens finished', () => {
   action.props.onClick()
   expect(save.mock.calls).toHaveLength(1)
   expect(save.mock.calls[0]?.[0]).toBe(42)
+  expect(save.mock.calls[0]?.[1]).toBeGreaterThan(0)
   expect(renderToStaticMarkup(<ReadingEnd {...props} finished />)).toContain('The end')
   expect(save).toHaveBeenCalledTimes(1)
 })
 
 test('finishing replaces pending scroll progress and a later end scroll is deduplicated', () => {
-  const save = mock(async (_position: number) => {})
+  const save = mock(async (_position: number, _at: number) => {})
   const saver = createProgressSaver(save)
   saver.update(950)
   ReadingEnd({ length: 1000, finished: false, saver }).props.onClick()
@@ -28,4 +29,5 @@ test('finishing replaces pending scroll progress and a later end scroll is dedup
   saver.flush()
   expect(save.mock.calls).toHaveLength(1)
   expect(save.mock.calls[0]?.[0]).toBe(1000)
+  expect(save.mock.calls[0]?.[1]).toBeGreaterThan(0)
 })
