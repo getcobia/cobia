@@ -5,6 +5,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { Reader } from '../books/Reader'
 import { bookQuery, contentQuery } from '../books/api'
 import { Empty, Page } from '../components/Page'
+import { Button } from '../components/ui'
 import { useTitle } from '../lib/title'
 
 export const Route = createFileRoute('/read/$id')({
@@ -16,10 +17,19 @@ function ReadPage() {
   const id = Number(Route.useParams().id)
   const { quote } = Route.useSearch()
   // Where it was left may have moved on another screen since this was cached: wait for the server's.
-  const { data: book, isFetchedAfterMount } = useQuery({ ...bookQuery(id), refetchOnMount: 'always' })
+  const { data: book, isFetchedAfterMount, isError, isFetching, refetch } = useQuery({ ...bookQuery(id), refetchOnMount: 'always' })
   useQuery({ ...contentQuery(book?.content ?? ''), enabled: !!book })
   useTitle(book?.title)
   if (!isFetchedAfterMount) return null
+  if (book === undefined || (isError && !book)) {
+    return (
+      <Page>
+        <Empty title="Couldn't load this book">
+          <Button disabled={isFetching} onClick={() => void refetch()}>Try again</Button>
+        </Empty>
+      </Page>
+    )
+  }
   if (!book) return <Page><Empty title="This book isn't here anymore" /></Page>
   return <Reader key={book.id} book={book} quote={quote} />
 }

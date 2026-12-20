@@ -42,7 +42,7 @@ function BookPage() {
   const id = Number(Route.useParams().id)
   const qc = useQueryClient()
   const me = useMe()
-  const { data: book, isPending } = useQuery(bookQuery(id))
+  const { data: book, isPending, isError, isFetching, refetch } = useQuery(bookQuery(id))
   const { data: library } = useQuery({
     queryKey: ['books', 'library', book?.library],
     queryFn: async () => (await request(BooksQuery, { library: book!.library })).books,
@@ -67,6 +67,15 @@ function BookPage() {
   })
 
   if (isPending) return <TitleSkeleton />
+  if (book === undefined || (isError && !book)) {
+    return (
+      <Page>
+        <Empty title="Couldn't load this book">
+          <Button disabled={isFetching} onClick={() => void refetch()}>Try again</Button>
+        </Empty>
+      </Page>
+    )
+  }
   if (!book) return <Page><Empty title="This book isn't here anymore" /></Page>
 
   const tint = book.coverTint
