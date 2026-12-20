@@ -9,7 +9,7 @@ import { BooksQuery, bookQuery, byline, contentQuery, volume } from '../books/ap
 import { BookCover, BookGrid, BookTile, progress } from '../books/components'
 import { Empty, Page, Section } from '../components/Page'
 import { TitleSkeleton } from '../components/Skeleton'
-import { ButtonLink, Progress } from '../components/ui'
+import { Button, ButtonLink, Progress } from '../components/ui'
 import { request } from '../lib/api'
 import { useTitle } from '../lib/title'
 import { Link } from '../components/Link'
@@ -19,11 +19,20 @@ export const Route = createFileRoute('/library_/$name/series/$series')({ compone
 function SeriesPage() {
   const { name, series } = Route.useParams()
   const qc = useQueryClient()
-  const { data } = useQuery({ queryKey: ['books', 'library', name], queryFn: async () => (await request(BooksQuery, { library: name })).books })
+  const { data, isPending, isFetching, refetch } = useQuery({ queryKey: ['books', 'library', name], queryFn: async () => (await request(BooksQuery, { library: name })).books })
   const books = useMemo(() => inOrder((data ?? []).filter((b) => sameSeries(b.series, series))), [data, series])
   useTitle(series)
 
-  if (!data) return <TitleSkeleton />
+  if (isPending) return <TitleSkeleton />
+  if (!data) {
+    return (
+      <Page>
+        <Empty title="Couldn't load this series">
+          <Button disabled={isFetching} onClick={() => void refetch()}>Try again</Button>
+        </Empty>
+      </Page>
+    )
+  }
   if (!books.length) return <Page><Empty title="This series isn't here anymore" /></Page>
 
   const current = currentOf(books)

@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react'
 import { shelve } from '@cobia/shared/books'
 import { Empty, Page, PageTitle } from '../components/Page'
 import { PosterGridSkeleton } from '../components/Skeleton'
-import { Segmented } from '../components/ui'
+import { Button, Segmented } from '../components/ui'
 import { request } from '../lib/api'
 import { type BookCard, BooksQuery } from './api'
 import { BookGrid, BookTile, SeriesTile } from './components'
@@ -31,7 +31,7 @@ function matches(b: BookCard, f: Filter) {
 const surname = (b: BookCard) => (b.authors[0] ?? '').split(' ').pop()?.toLowerCase() ?? ''
 
 export function BookLibrary({ name }: { name: string }) {
-  const { data } = useQuery({ queryKey: ['books', 'library', name], queryFn: async () => (await request(BooksQuery, { library: name })).books })
+  const { data, isPending, isFetching, refetch } = useQuery({ queryKey: ['books', 'library', name], queryFn: async () => (await request(BooksQuery, { library: name })).books })
   const [filter, setFilter] = useState<Filter>('all')
   const [sort, setSort] = useState<Sort>('title')
 
@@ -58,13 +58,20 @@ export function BookLibrary({ name }: { name: string }) {
           ]}
         />
       </div>
-      {data && shelves.length === 0 && <Empty title={data.length ? 'Nothing matches this filter' : 'This library is empty'} />}
       {data ? (
-        <BookGrid>
-          {shelves.map((s) => (s.kind === 'book' ? <BookTile key={s.book.id} book={s.book} /> : <SeriesTile key={`series:${s.series}`} library={name} shelf={s} />))}
-        </BookGrid>
-      ) : (
+        shelves.length === 0 ? (
+          <Empty title={data.length ? 'Nothing matches this filter' : 'This library is empty'} />
+        ) : (
+          <BookGrid>
+            {shelves.map((s) => (s.kind === 'book' ? <BookTile key={s.book.id} book={s.book} /> : <SeriesTile key={`series:${s.series}`} library={name} shelf={s} />))}
+          </BookGrid>
+        )
+      ) : isPending ? (
         <PosterGridSkeleton />
+      ) : (
+        <Empty title="Couldn't load this library">
+          <Button disabled={isFetching} onClick={() => void refetch()}>Try again</Button>
+        </Empty>
       )}
     </Page>
   )
