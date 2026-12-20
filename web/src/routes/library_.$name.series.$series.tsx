@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { BookOpen } from 'lucide-react'
 import { type CSSProperties, useMemo } from 'react'
-import { currentOf, inOrder, percent } from '@cobia/shared/books'
+import { currentOf, inOrder, percent, sameSeries } from '@cobia/shared/books'
 import { BooksQuery, bookQuery, byline, contentQuery, volume } from '../books/api'
 import { BookCover, BookGrid, BookTile, progress } from '../books/components'
 import { Empty, Page, Section } from '../components/Page'
@@ -20,7 +20,7 @@ function SeriesPage() {
   const { name, series } = Route.useParams()
   const qc = useQueryClient()
   const { data } = useQuery({ queryKey: ['books', 'library', name], queryFn: async () => (await request(BooksQuery, { library: name })).books })
-  const books = useMemo(() => inOrder((data ?? []).filter((b) => b.series?.toLowerCase() === series.toLowerCase())), [data, series])
+  const books = useMemo(() => inOrder((data ?? []).filter((b) => sameSeries(b.series, series))), [data, series])
   useTitle(series)
 
   if (!data) return <TitleSkeleton />

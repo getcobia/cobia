@@ -273,6 +273,10 @@ export function inOrder<B extends Shelved>(books: B[]): B[] {
   return [...books].sort((a, b) => (a.seriesIndex ?? Infinity) - (b.seriesIndex ?? Infinity))
 }
 
+export function sameSeries(a: string | null | undefined, b: string | null | undefined): boolean {
+  return !!a && !!b && a.toLowerCase() === b.toLowerCase()
+}
+
 /** Books as they're shelved: a series with two or more of them is one stack, where the first of them is. */
 export function shelve<B extends Shelved>(books: B[]): Shelf<B>[] {
   const series = new Map<string, B[]>()
