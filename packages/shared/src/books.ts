@@ -62,9 +62,9 @@ export function locate(doc: BookDocument, position: number): { index: number; fr
 
 /** Whole percent read: 100 only once it's all been read. */
 export function percent(position: number, length: number): number {
-  if (length <= 0) return 0
+  if (length <= 0 || position <= 0) return 0
   if (position >= length) return 100
-  return Math.min(99, Math.floor((position / length) * 100))
+  return Math.min(99, Math.floor((position * 100) / length))
 }
 
 /** The chapter a position is in, if the book has any. */
