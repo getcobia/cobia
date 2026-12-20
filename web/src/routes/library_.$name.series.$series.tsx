@@ -34,8 +34,12 @@ function SeriesPage() {
   const which = volume(current.seriesIndex)
   // The text is most of the wait to start reading: fetched when someone's about to.
   const prefetch = async () => {
-    const book = await qc.fetchQuery(bookQuery(current.id))
-    if (book) void qc.prefetchQuery(contentQuery(book.content))
+    try {
+      const book = await qc.fetchQuery(bookQuery(current.id))
+      if (book) await qc.prefetchQuery(contentQuery(book.content))
+    } catch {
+      // Speculative prefetch; navigation retries if this fails.
+    }
   }
 
   return (
