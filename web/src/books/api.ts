@@ -95,10 +95,22 @@ export const contentQuery = (url: string) => ({
   gcTime: 5 * 60_000,
 })
 
+function patchCached<T>(qc: QueryClient, queryKey: readonly unknown[], update: (value: T | undefined) => T | undefined) {
+  const state = qc.getQueryState<T>(queryKey)
+  const next = update(state?.data)
+  if (next === undefined) return
+  qc.setQueryData<T>(queryKey, next, state ? { updatedAt: state.dataUpdatedAt } : undefined)
+  if (state?.isInvalidated) void qc.invalidateQueries({ queryKey, exact: true, refetchType: 'none' })
+}
+
 /** Puts where someone is in a book into everything showing it, without fetching it all again. */
 export function patchReading(qc: QueryClient, id: number, reading: Reading | null) {
-  qc.setQueryData<BookDetail | null>(['books', 'book', id], (b) => (b ? { ...b, reading } : b))
-  qc.setQueriesData<BookCard[]>({ queryKey: ['books', 'library'] }, (list) => list?.map((b) => (b.id === id ? { ...b, reading } : b)))
+  patchCached<BookDetail | null>(qc, ['books', 'book', id], (b) => (b ? { ...b, reading } : undefined))
+  for (const query of qc.getQueryCache().findAll({ queryKey: ['books', 'library'] })) {
+    patchCached<BookCard[]>(qc, query.queryKey, (list) =>
+      list?.some((b) => b.id === id) ? list.map((b) => (b.id === id ? { ...b, reading } : b)) : undefined,
+    )
+  }
 }
 
 /** A cover at `size` CSS pixels wide. */
