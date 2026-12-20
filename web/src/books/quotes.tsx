@@ -73,17 +73,23 @@ const HideQuote = graphql(`
   }
 `)
 
-/** A book's quotes, kept under ['clips'] (as `{ clips }`) so clip events reach them. */
-export function useQuotes(book: number): Mark[] {
+/** A book's saved quotes, kept under ['clips'] (as `{ clips }`) so clip events reach them. */
+export function useBookQuotes(book: number): Quote[] {
   const on = useClipsOn()
   const { data } = useQuery({
     queryKey: ['clips', 'book', book],
     queryFn: async () => ({ clips: (await request(BookQuotesQuery, { id: book })).book?.quotes ?? [] }),
     enabled: on,
   })
+  return useMemo(() => (on ? (data?.clips ?? []) : []), [on, data])
+}
+
+/** A book's quotes that can be highlighted in the current text. */
+export function useQuotes(book: number): Mark[] {
+  const quotes = useBookQuotes(book)
   return useMemo(
-    () => (on ? (data?.clips ?? []) : []).flatMap((quote) => (quote.quote?.range ? [{ start: quote.quote.range.start, end: quote.quote.range.end, quote }] : [])),
-    [on, data],
+    () => quotes.flatMap((quote) => (quote.quote?.range ? [{ start: quote.quote.range.start, end: quote.quote.range.end, quote }] : [])),
+    [quotes],
   )
 }
 

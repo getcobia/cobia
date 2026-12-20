@@ -8,7 +8,7 @@ import { percent } from '@cobia/shared/books'
 import { language } from '@cobia/shared/format'
 import { type BookCard, BooksQuery, RefreshBook, SetBookFinished, bookQuery, byline, contentQuery, patchReading, volume } from '../books/api'
 import { BookCover, BookGrid, BookTile } from '../books/components'
-import { useQuotes } from '../books/quotes'
+import { useBookQuotes } from '../books/quotes'
 import { Empty, Page, Section } from '../components/Page'
 import { TitleSkeleton } from '../components/Skeleton'
 import { toast, toastError } from '../components/feedback'
@@ -208,7 +208,7 @@ function BookPage() {
 
 /** How many quotes you've taken from it, to see them in Clips. */
 function QuotesLink({ book }: { book: number }) {
-  const mine = useQuotes(book).filter((m) => m.quote.mine).length
+  const mine = useBookQuotes(book).filter((q) => q.mine).length
   if (mine === 0) return null
   return (
     <ButtonLink to="/clips" search={{ tab: 'mine', book }} size="lg" variant="plain">
