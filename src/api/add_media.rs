@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use async_graphql::{InputObject, SimpleObject};
+use sqlx::SqlitePool;
 
 use crate::auth::User;
 use crate::automation::media::{AddMediaKind, parse_media_release};
@@ -225,14 +226,14 @@ fn rank_recommendations(items: &[AddMediaItem], seeds: &[TasteSeed], limit: usiz
     out
 }
 
-async fn load_taste_seeds(state: &AppState, libraries: &[String]) -> ApiResult<(Vec<TasteSeed>, HashSet<String>)> {
+async fn load_taste_seeds(db: &SqlitePool, libraries: &[String]) -> ApiResult<(Vec<TasteSeed>, HashSet<String>)> {
     let lib_set: HashSet<&str> = libraries.iter().map(String::as_str).collect();
     let mut seeds = Vec::new();
     let mut owned = HashSet::new();
 
     let video_rows: Vec<(String, String, Option<String>)> =
         sqlx::query_as("SELECT title, library, genres FROM items ORDER BY added_at DESC LIMIT 200")
-            .fetch_all(&state.db)
+            .fetch_all(db)
             .await?;
 
     for (title, lib, genres) in video_rows {
@@ -255,7 +256,7 @@ async fn load_taste_seeds(state: &AppState, libraries: &[String]) -> ApiResult<(
 
     let book_rows: Vec<(String, String, Option<String>, Option<String>, Option<String>)> =
         sqlx::query_as("SELECT title, library, authors, series, subjects FROM books ORDER BY added_at DESC LIMIT 200")
-            .fetch_all(&state.db)
+            .fetch_all(db)
             .await?;
 
     for (title, lib, authors, series, subjects) in book_rows {
@@ -292,9 +293,9 @@ async fn load_taste_seeds(state: &AppState, libraries: &[String]) -> ApiResult<(
     }
 
     let music_rows: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT al.title, al.library, ar.name, al.genres FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_id ORDER BY al.added_at DESC LIMIT 200",
+        "SELECT al.title, al.library, al.artist, al.genres FROM albums al ORDER BY al.added_at DESC LIMIT 200",
     )
-    .fetch_all(&state.db)
+    .fetch_all(db)
     .await?;
 
     for (title, lib, artist, genres) in music_rows {
@@ -418,7 +419,7 @@ pub async fn browse(
         active_downloads.iter().filter_map(|(h, _)| h.as_ref().map(|s| s.to_ascii_lowercase())).collect();
     let dl_links: HashSet<String> = active_downloads.iter().map(|(_, l)| l.clone()).collect();
 
-    let (taste_seeds, owned_titles) = load_taste_seeds(state, &allowed_libs).await?;
+    let (taste_seeds, owned_titles) = load_taste_seeds(&state.db, &allowed_libs).await?;
 
     let mut items: Vec<AddMediaItem> = raw_releases
         .into_iter()
@@ -542,7 +543,38 @@ pub async fn browse(
 
 #[cfg(test)]
 mod tests {
+    use sqlx::sqlite::SqlitePoolOptions;
+
     use super::*;
+
+    #[tokio::test]
+    async fn taste_seeds_use_migrated_album_schema_and_library_access() {
+        let db = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+
+        let (seeds, owned) = load_taste_seeds(&db, &["Music".to_string()]).await.unwrap();
+        assert!(seeds.is_empty());
+        assert!(owned.is_empty());
+
+        sqlx::query(
+            "INSERT INTO albums (library, key, title, sort_title, artist, genres, dir, added_at)
+             VALUES ('Music', 'release-key', 'Blue Album', 'Blue Album', 'The Artist', '[\"rock\"]', '/music', 1)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+
+        let (seeds, owned) = load_taste_seeds(&db, &["Music".to_string()]).await.unwrap();
+        assert_eq!(owned, HashSet::from(["blue album".to_string()]));
+        assert_eq!(seeds.len(), 1);
+        assert_eq!(seeds[0].label, "Blue Album by The Artist");
+        assert!(seeds[0].tokens.contains("artist"));
+        assert!(seeds[0].genres.contains("rock"));
+
+        let (seeds, owned) = load_taste_seeds(&db, &["Other".to_string()]).await.unwrap();
+        assert!(seeds.is_empty());
+        assert!(owned.is_empty());
+    }
 
     fn item(id: &str, kind: AddMediaKind, title: &str, genres: &[&str], seeders: u32) -> AddMediaItem {
         AddMediaItem {
