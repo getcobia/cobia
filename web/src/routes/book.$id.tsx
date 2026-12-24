@@ -8,7 +8,7 @@ import { percent } from '@cobia/shared/books'
 import { language } from '@cobia/shared/format'
 import { type BookCard, BooksQuery, RefreshBook, SetBookFinished, bookQuery, byline, contentQuery, patchReading, volume } from '../books/api'
 import { BookCover, BookGrid, BookTile } from '../books/components'
-import { useQuotes } from '../books/quotes'
+import { useBookQuotes } from '../books/quotes'
 import { Empty, Page, Section } from '../components/Page'
 import { TitleSkeleton } from '../components/Skeleton'
 import { toast, toastError } from '../components/feedback'
@@ -42,7 +42,7 @@ function BookPage() {
   const id = Number(Route.useParams().id)
   const qc = useQueryClient()
   const me = useMe()
-  const { data: book, isPending } = useQuery(bookQuery(id))
+  const { data: book, isPending, isError, isFetching, refetch } = useQuery(bookQuery(id))
   const { data: library } = useQuery({
     queryKey: ['books', 'library', book?.library],
     queryFn: async () => (await request(BooksQuery, { library: book!.library })).books,
@@ -67,6 +67,15 @@ function BookPage() {
   })
 
   if (isPending) return <TitleSkeleton />
+  if (book === undefined || (isError && !book)) {
+    return (
+      <Page>
+        <Empty title="Couldn't load this book">
+          <Button disabled={isFetching} onClick={() => void refetch()}>Try again</Button>
+        </Empty>
+      </Page>
+    )
+  }
   if (!book) return <Page><Empty title="This book isn't here anymore" /></Page>
 
   const tint = book.coverTint
@@ -199,7 +208,7 @@ function BookPage() {
 
 /** How many quotes you've taken from it, to see them in Clips. */
 function QuotesLink({ book }: { book: number }) {
-  const mine = useQuotes(book).filter((m) => m.quote.mine).length
+  const mine = useBookQuotes(book).filter((q) => q.mine).length
   if (mine === 0) return null
   return (
     <ButtonLink to="/clips" search={{ tab: 'mine', book }} size="lg" variant="plain">
