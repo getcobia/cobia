@@ -781,6 +781,7 @@ dependencies = [
  "futures",
  "hex",
  "http-body-util",
+ "httpdate",
  "humantime",
  "humantime-serde",
  "image",
