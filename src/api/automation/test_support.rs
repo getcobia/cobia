@@ -79,7 +79,14 @@ impl Fixture {
     }
 
     pub async fn execute(&self, user: User, query: impl Into<String>) -> async_graphql::Response {
-        let session = Session { user: Some(user), token: None, headers: Default::default(), ip: None, secure: false };
+        let session = Session {
+            user: Some(user),
+            token: None,
+            headers: Default::default(),
+            ip: None,
+            secure: false,
+            passkey_origin: None,
+        };
         self.schema.execute(Request::new(query).data(session)).await
     }
 
