@@ -482,7 +482,7 @@ impl Settings {
                             Some(manage::Go::Page(id)) => {
                                 self.tab = Tab::Extension;
                                 self.manage.open(&id);
-                                self.extensions.open(id);
+                                self.extensions.reload_page(id);
                             },
                             None => {},
                         }
