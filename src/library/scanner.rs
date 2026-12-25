@@ -128,8 +128,56 @@ fn meta_info(m: &std::fs::Metadata) -> (i64, i64) {
     (m.len() as i64, mtime.map(|d| d.as_secs() as i64).unwrap_or(0))
 }
 
-pub(super) fn file_info(path: &Path) -> (i64, i64) {
+fn file_info(path: &Path) -> (i64, i64) {
     std::fs::metadata(path).map(|m| meta_info(&m)).unwrap_or((0, 0))
+}
+
+pub(super) struct FoundFile {
+    pub(super) path: PathBuf,
+    pub(super) size: i64,
+    pub(super) mtime: i64,
+}
+
+pub(super) fn walk_files(
+    root: &Path,
+    download_dirs: &[PathBuf],
+    matches: impl Fn(&Path) -> bool,
+) -> std::io::Result<Vec<FoundFile>> {
+    let mut files = Vec::new();
+    let mut visited = HashSet::from([root.canonicalize()?]);
+    walk_files_in(root, download_dirs, &matches, &mut visited, &mut files)?;
+    Ok(files)
+}
+
+fn walk_files_in(
+    dir: &Path,
+    download_dirs: &[PathBuf],
+    matches: &impl Fn(&Path) -> bool,
+    visited: &mut HashSet<PathBuf>,
+    files: &mut Vec<FoundFile>,
+) -> std::io::Result<()> {
+    for entry in sorted_entries(dir)? {
+        if is_hidden(&entry) {
+            continue;
+        }
+
+        let path = entry.path();
+        let ft = entry.file_type()?;
+        let is_dir = if ft.is_symlink() { std::fs::metadata(&path)?.is_dir() } else { ft.is_dir() };
+
+        if is_dir {
+            let canonical = path.canonicalize()?;
+
+            if !download_dirs.contains(&canonical) && visited.insert(canonical) {
+                walk_files_in(&path, download_dirs, matches, visited, files)?;
+            }
+        } else if matches(&path) {
+            let (size, mtime) = file_info(&path);
+            files.push(FoundFile { path, size, mtime });
+        }
+    }
+
+    Ok(())
 }
 
 #[cfg(feature = "torrent")]
@@ -1546,5 +1594,40 @@ mod tests {
 
         db.close().await;
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn book_and_music_walks_visit_each_directory_once() {
+        use std::os::unix::fs::symlink;
+
+        let library = Library::new(&[
+            "media/a-collection/readme.txt",
+            "media/a-collection/track.mp3",
+            "external/readme.txt",
+            "external/track.mp3",
+            "downloads/readme.txt",
+            "downloads/track.mp3",
+        ]);
+        let root = library.0.join("media");
+        let linked_root = library.0.join("linked-root");
+        symlink(&root, &linked_root).unwrap();
+        symlink(&root, root.join("a-collection/parent")).unwrap();
+        symlink(root.join("a-collection"), root.join("b-alias")).unwrap();
+        symlink(library.0.join("downloads"), root.join("c-downloads")).unwrap();
+        symlink(library.0.join("external"), root.join("d-external")).unwrap();
+        let downloads = [library.0.join("downloads").canonicalize().unwrap()];
+
+        let books = walk_files(&linked_root, &downloads, |path| crate::books::Format::of(path).is_some()).unwrap();
+        assert_eq!(
+            books.into_iter().map(|f| f.path).collect::<Vec<_>>(),
+            [linked_root.join("a-collection/readme.txt"), linked_root.join("d-external/readme.txt")]
+        );
+
+        let tracks = walk_files(&linked_root, &downloads, crate::library::music::is_audio).unwrap();
+        assert_eq!(
+            tracks.into_iter().map(|f| f.path).collect::<Vec<_>>(),
+            [linked_root.join("a-collection/track.mp3"), linked_root.join("d-external/track.mp3")]
+        );
     }
 }
