@@ -3,10 +3,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { Check, Globe, Headphones, Link2, LogOut, Lock, Power, UserPlus } from 'lucide-react'
-import { type CSSProperties, useEffect, useState } from 'react'
+import { type CSSProperties, useEffect, useRef, useState } from 'react'
 import { Avatar } from '../components/Avatar'
 import { Login } from '../components/Login'
-import { toast } from '../components/feedback'
+import { toast, toastError } from '../components/feedback'
 import { Button, ButtonLink, Panel, Popover, Segmented, Spinner } from '../components/ui'
 import { graphql } from '../gql'
 import { ApiError, request } from '../lib/api'
@@ -15,7 +15,7 @@ import { useTitle } from '../lib/title'
 import { guestName } from '../player/Room'
 import { type MusicTrack, cover } from '../music/api'
 import { Artists, Cover, QualityBadge } from '../music/components'
-import { Scrubber, Transport, Volume } from '../music/controls'
+import { Scrubber, SleepTimer, Transport, Volume } from '../music/controls'
 import { ListenClient, type ListenSnapshot, useListen } from '../music/listen'
 import { canControl } from '../player/sync'
 import { QueueRows } from '../music/QueueRows'
@@ -59,8 +59,12 @@ function ListenRoom({ code }: { code: string }) {
     staleTime: Infinity,
   })
   const [client, setClient] = useState<ListenClient | null>(null)
+  const active = useRef<ListenClient | null>(null)
   useTitle(info ? `Listening with ${info.hostName}` : 'Listening together')
-  useEffect(() => () => client?.leave(), [client])
+  useEffect(() => () => {
+    active.current?.leave()
+    active.current = null
+  }, [])
 
   if (error) {
     const kind = error instanceof ApiError ? error.code : ''
@@ -83,10 +87,18 @@ function ListenRoom({ code }: { code: string }) {
             variant="primary"
             size="lg"
             className="mt-6"
-            onClick={async () => {
+            onClick={() => {
+              if (active.current) return
               const c = new ListenClient(code, (ids) => roomTracks(code, ids), info.signedIn ? undefined : (guestName() ?? undefined))
-              await c.join()
+              active.current = c
               setClient(c)
+              void c.join().catch((error) => {
+                if (active.current !== c) return
+                c.leave()
+                active.current = null
+                setClient(null)
+                toastError(error)
+              })
             }}
           >
             <Headphones className="size-4.5" /> {info.isHost ? 'Start listening' : 'Join'}
@@ -222,19 +234,19 @@ function RoomMenu({ client, snap, info }: { client: ListenClient; snap: ListenSn
 function Room({ client, info }: { client: ListenClient; info: { isHost: boolean; signedIn: boolean; canShare: boolean; canInvite: boolean; hostName: string } }) {
   const snap = useListen(client)!
   const entry = usePlayer(current)
-  const tint = entry?.track.coverTint ?? null
+  const t = snap.room?.queue.length ? entry?.track : undefined
+  const tint = t?.coverTint ?? null
   const navigate = useNavigate()
   const [view, setView] = useState<'player' | 'queue'>('player')
   useEffect(() => {
     if (snap.ended && info.signedIn) void navigate({ to: '/' })
   }, [snap.ended, info.signedIn, navigate])
   if (snap.ended && !info.signedIn) return <Gone message="Whoever started this room has ended it." />
-  if (!snap.room || !entry) return <Center><Spinner className="size-9" /></Center>
-  const t = entry.track
+  if (!snap.room || (snap.room.queue.length && !t)) return <Center><Spinner className="size-9" /></Center>
   return (
     <div className="fixed inset-0 overflow-hidden bg-canvas" style={{ '--tint': tint ?? '128 128 128' } as CSSProperties}>
       <div aria-hidden className="absolute inset-0 scale-125 opacity-40 blur-[90px] saturate-150">
-        {t.cover && <img src={cover(t.cover, 64)} alt="" className="size-full object-cover" />}
+        {t?.cover && <img src={cover(t.cover, 64)} alt="" className="size-full object-cover" />}
       </div>
       <div aria-hidden className="absolute inset-0 bg-canvas/55" />
       <div className="relative mx-auto flex h-full max-w-[1300px] flex-col px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-6 md:px-12">
@@ -247,46 +259,53 @@ function Room({ client, info }: { client: ListenClient; info: { isHost: boolean;
           <Members snap={snap} />
           <RoomMenu client={client} snap={snap} info={info} />
         </div>
-        <div className="flex justify-center pt-2 md:hidden">
-          <Segmented
-            size="sm"
-            value={view}
-            onChange={setView}
-            options={[
-              { value: 'player', label: 'Player' },
-              { value: 'queue', label: 'Queue' },
-            ]}
-          />
-        </div>
-        <div className="grid min-h-0 flex-1 gap-10 pt-4 md:grid-cols-[minmax(0,28rem)_minmax(0,1fr)] md:gap-16 md:pt-6">
-          <div className={`flex min-h-0 flex-col justify-center ${view === 'queue' ? 'max-md:hidden' : ''}`}>
-            <Cover src={t.cover} size={480} className="aspect-square w-full max-w-[min(28rem,48vh)] self-center shadow-[0_40px_80px_-30px_var(--color-shade)]" />
-            <div className="mx-auto mt-6 w-full max-w-[min(28rem,48vh)]">
-              <div className="flex items-start gap-3">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-2xl font-semibold tracking-tight">{t.title}</p>
-                  <p className="truncate text-[15px] text-ink-2">
-                    <Artists track={t} /> · {t.album}
-                  </p>
+        {t ? (
+          <>
+            <div className="flex justify-center pt-2 md:hidden">
+              <Segmented
+                size="sm"
+                value={view}
+                onChange={setView}
+                options={[
+                  { value: 'player', label: 'Player' },
+                  { value: 'queue', label: 'Queue' },
+                ]}
+              />
+            </div>
+            <div className="grid min-h-0 flex-1 gap-10 pt-4 md:grid-cols-[minmax(0,28rem)_minmax(0,1fr)] md:gap-16 md:pt-6">
+              <div className={`flex min-h-0 flex-col justify-center ${view === 'queue' ? 'max-md:hidden' : ''}`}>
+                <Cover src={t.cover} size={480} className="aspect-square w-full max-w-[min(28rem,48vh)] self-center shadow-[0_40px_80px_-30px_var(--color-shade)]" />
+                <div className="mx-auto mt-6 w-full max-w-[min(28rem,48vh)]">
+                  <div className="flex items-start gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-2xl font-semibold tracking-tight">{t.title}</p>
+                      <p className="truncate text-[15px] text-ink-2">
+                        <Artists track={t} /> · {t.album}
+                      </p>
+                    </div>
+                    <QualityBadge track={t} />
+                  </div>
+                  <div className="mt-4">
+                    <Scrubber tint={tint} />
+                  </div>
+                  <div className="mt-2">
+                    <Transport size="lg" />
+                  </div>
+                  <div className="mx-auto mt-4 flex max-w-64 items-center gap-2">
+                    <div className="flex-1"><Volume /></div>
+                    <SleepTimer />
+                  </div>
                 </div>
-                <QualityBadge track={t} />
               </div>
-              <div className="mt-4">
-                <Scrubber tint={tint} />
-              </div>
-              <div className="mt-2">
-                <Transport size="lg" />
-              </div>
-              <div className="mx-auto mt-4 max-w-52">
-                <Volume />
+              <div className={`min-h-0 overflow-y-auto pr-1 ${view === 'player' ? 'max-md:hidden' : ''}`}>
+                <p className="mb-2 px-2 text-xs text-ink-3">Up next</p>
+                <QueueRows room canMove={snap.connected && canControl(snap.room, snap.you)} />
               </div>
             </div>
-          </div>
-          <div className={`min-h-0 overflow-y-auto pr-1 ${view === 'player' ? 'max-md:hidden' : ''}`}>
-            <p className="mb-2 px-2 text-xs text-ink-3">Up next</p>
-            <QueueRows room canMove={snap.connected && canControl(snap.room, snap.you)} />
-          </div>
-        </div>
+          </>
+        ) : (
+          <div className="grid flex-1 place-items-center text-sm text-ink-2">The room queue is empty.</div>
+        )}
       </div>
     </div>
   )

@@ -1630,6 +1630,8 @@ export type ClearNotificationsMutation = { deleteNotifications: { unread: number
 export type LibraryAlbumsQueryVariables = Exact<{
   library: string;
   sort: AlbumSort;
+  offset: number;
+  limit: number;
 }>;
 
 
@@ -1645,6 +1647,8 @@ export type LibraryArtistsQuery = { artists: Array<{ id: number, name: string, a
 export type LibrarySongsQueryVariables = Exact<{
   library: string;
   query: string;
+  offset: number;
+  limit: number;
 }>;
 
 
@@ -1896,10 +1900,11 @@ export type ClipsQueryVariables = Exact<{
   scope: ClipScope;
   kind?: ClipKind | null | undefined;
   book?: number | null | undefined;
+  after?: string | null | undefined;
 }>;
 
 
-export type ClipsQuery = { clips: Array<{ id: number, kind: ClipKind, screenshot: boolean, name: string, mine: boolean, canManage: boolean, start: number, end: number, audio: number | null, subtitles: string | null, state: ClipState, progress: number | null, error: string | null, bytes: number | null, width: number | null, height: number | null, fps: number | null, renderedAt: number | null, createdAt: number, sharedAt: number | null, public: boolean, link: string | null, linkLive: boolean, file: string, poster: string | null, owner: { id: number, username: string, avatar: string | null }, source: { name: string, kind: TitleKind, label: string | null, year: number | null, status: SourceStatus, video: { id: number } | null, title: { id: number } | null, book: { id: number, title: string, cover: string | null, coverTint: string | null } | null }, quote: { text: string, author: string | null } | null, quality: { height: number, halfRate: boolean }, recipients: Array<{ sharedAt: number, hidden: boolean, user: { id: number, username: string, avatar: string | null } }> }>, clipAllowance: { canClip: boolean, canLink: boolean, maxLength: number, bytes: number, rendered: number, storage: number, limit: number, customDefaultFont: boolean } };
+export type ClipsQuery = { clipsPage: { nextCursor: string | null, clips: Array<{ id: number, kind: ClipKind, screenshot: boolean, name: string, mine: boolean, canManage: boolean, start: number, end: number, audio: number | null, subtitles: string | null, state: ClipState, progress: number | null, error: string | null, bytes: number | null, width: number | null, height: number | null, fps: number | null, renderedAt: number | null, createdAt: number, sharedAt: number | null, public: boolean, link: string | null, linkLive: boolean, file: string, poster: string | null, owner: { id: number, username: string, avatar: string | null }, source: { name: string, kind: TitleKind, label: string | null, year: number | null, status: SourceStatus, video: { id: number } | null, title: { id: number } | null, book: { id: number, title: string, cover: string | null, coverTint: string | null } | null }, quote: { text: string, author: string | null } | null, quality: { height: number, halfRate: boolean }, recipients: Array<{ sharedAt: number, hidden: boolean, user: { id: number, username: string, avatar: string | null } }> }> }, clipAllowance: { canClip: boolean, canLink: boolean, maxLength: number, bytes: number, rendered: number, storage: number, limit: number, customDefaultFont: boolean } };
 
 export type RenderClipMutationVariables = Exact<{
   id: number;
@@ -6241,8 +6246,8 @@ fragment InboxFields on Inbox {
   unread
 }`) as unknown as TypedDocumentString<ClearNotificationsMutation, ClearNotificationsMutationVariables>;
 export const LibraryAlbumsDocument = new TypedDocumentString(`
-    query LibraryAlbums($library: String!, $sort: AlbumSort!) {
-  albums(library: $library, sort: $sort, limit: 5000) {
+    query LibraryAlbums($library: String!, $sort: AlbumSort!, $offset: Int!, $limit: Int!) {
+  albums(library: $library, sort: $sort, offset: $offset, limit: $limit) {
     ...AlbumCard
   }
 }
@@ -6278,8 +6283,8 @@ export const LibraryArtistsDocument = new TypedDocumentString(`
   starred
 }`) as unknown as TypedDocumentString<LibraryArtistsQuery, LibraryArtistsQueryVariables>;
 export const LibrarySongsDocument = new TypedDocumentString(`
-    query LibrarySongs($library: String!, $query: String!) {
-  songs(library: $library, query: $query, limit: 300) {
+    query LibrarySongs($library: String!, $query: String!, $offset: Int!, $limit: Int!) {
+  songs(library: $library, query: $query, offset: $offset, limit: $limit) {
     ...MusicTrack
   }
 }
@@ -7484,9 +7489,12 @@ export const CalendarDocument = new TypedDocumentString(`
   }
 }`) as unknown as TypedDocumentString<CalendarQuery, CalendarQueryVariables>;
 export const ClipsDocument = new TypedDocumentString(`
-    query Clips($scope: ClipScope!, $kind: ClipKind, $book: Int) {
-  clips(scope: $scope, kind: $kind, book: $book) {
-    ...ClipFields
+    query Clips($scope: ClipScope!, $kind: ClipKind, $book: Int, $after: String) {
+  clipsPage(scope: $scope, kind: $kind, book: $book, after: $after) {
+    clips {
+      ...ClipFields
+    }
+    nextCursor
   }
   clipAllowance {
     ...ClipAllowanceFields

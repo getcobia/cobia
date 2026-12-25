@@ -11,6 +11,8 @@ import {
   RotateCw,
   Maximize,
   Minimize,
+  Minus,
+  Plus,
   Pause,
   Play,
   Scissors,
@@ -26,7 +28,7 @@ import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef
 import { clock, language } from '@cobia/shared/format'
 import { Shortcuts } from '../components/Shell'
 import { Squircle } from '../components/Squircle'
-import { MenuItem, Panel, Popover, Segmented, Spinner, useTip } from '../components/ui'
+import { IconButton, MenuItem, Panel, Popover, Segmented, Spinner, useTip } from '../components/ui'
 import { toast, toastError } from '../components/feedback'
 import { graphql } from '../gql'
 import { type Chapter, type Clip, type Playback, request } from '../lib/api'
@@ -195,7 +197,7 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
   const snap = useRoomSnapshot(room)
   const rs = snap?.room ?? null
   /** Whether we may play, pause, seek and change episodes. */
-  const controls = !room || (!!rs && canControl(rs, snap!.you))
+  const controls = !room || (!!snap?.connected && !!rs && canControl(rs, snap.you))
   const controller = controlledBy(rs, snap?.you ?? null)
   const signedIn = !room || room.info.signedIn
 
@@ -215,6 +217,7 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
   const [idle, setIdle] = useState(false)
   // undefined until the initial tracks are picked, so the stream is built once.
   const [audioIndex, setAudioIndex] = useState<number | null | undefined>(undefined)
+  const [delay, setDelay] = useState(0)
   const [subtitle, setSubtitle] = useState<string | null>(null)
   const [selection, selectSubtitle] = useState<{ id: string | null; rememberFor?: number }>({ id: null })
   // In a room: whether we picked our own tracks rather than the room's, and
@@ -401,6 +404,12 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
     }
   }, [pb, apiBase])
 
+  useEffect(() => setDelay(0), [mediaId])
+
+  useEffect(() => {
+    subs.current?.setOffset(delay)
+  }, [delay, pb, apiBase])
+
   useEffect(() => {
     if (!subs.current || !pb) return
     const { id, rememberFor } = selection
@@ -458,12 +467,9 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
       const v = videoRef.current
       if (!v) return
       if (room) {
-        const s = room.client.getSnapshot()
-        if (!s.room || !canControl(s.room, s.you)) return
-        const want = play ?? s.room.clock.paused
-        if (want) room.client.play(v.currentTime)
-        else room.client.pause(v.currentTime)
-        return want
+        const want = play ?? room.client.getSnapshot().room?.clock.paused
+        const sent = want ? room.client.play(v.currentTime) : room.client.pause(v.currentTime)
+        return sent ? want : undefined
       }
       const want = play ?? v.paused
       if (want) void v.play()
@@ -478,11 +484,7 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
       const v = videoRef.current
       if (!v) return false
       const to = Math.max(0, Math.min(duration || Infinity, t))
-      if (room) {
-        const s = room.client.getSnapshot()
-        if (!s.room || !canControl(s.room, s.you)) return false
-        room.client.seek(to)
-      }
+      if (room && !room.client.seek(to)) return false
       v.currentTime = to
       setTime(to)
       poke()
@@ -524,9 +526,7 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
     (r: number) => {
       const next = Math.max(0.25, Math.min(3, Math.round(r * 100) / 100))
       if (room) {
-        const s = room.client.getSnapshot()
-        if (!s.room || !canControl(s.room, s.you)) return
-        room.client.setRate(next)
+        if (!room.client.setRate(next)) return
       } else {
         setRate(next)
         pref.set('rate', String(next))
@@ -877,7 +877,6 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
           }}
           onPlaying={() => (setWaiting(false), setStarted(true))}
           onCanPlay={() => (setWaiting(false), setStarted(true))}
-          onStalled={() => engine.current?.recover()}
           onEnded={() => (setEnded(true), save())}
           onSeeking={() => {
             // A paused video doesn't play again on seeking back, so ending has to be undone here.
@@ -1033,6 +1032,21 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
                       ) : (
                         <p className="text-xs text-ink-3">Just for you</p>
                       )}
+                    </div>
+                  )}
+                  {subtitle && (
+                    <div className="flex flex-wrap items-center gap-1 px-2 py-1 text-sm">
+                      <span className="mr-auto text-ink-2">Subtitle delay</span>
+                      <IconButton label="Show 100 ms earlier" onClick={() => setDelay((d) => d - 100)}>
+                        <Minus className="size-4" />
+                      </IconButton>
+                      <output className="min-w-16 text-center tabular-nums">{delay > 0 ? '+' : ''}{delay} ms</output>
+                      <IconButton label="Show 100 ms later" onClick={() => setDelay((d) => d + 100)}>
+                        <Plus className="size-4" />
+                      </IconButton>
+                      <button className="p-2 text-xs text-ink-2 hover:text-ink disabled:opacity-50" disabled={!delay} onClick={() => setDelay(0)}>
+                        Reset
+                      </button>
                     </div>
                   )}
                   <div className="flex gap-1">

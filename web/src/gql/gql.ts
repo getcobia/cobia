@@ -139,9 +139,9 @@ type Documents = {
     "\n  mutation MarkNotificationsRead($ids: [Int!]) {\n    markNotificationsRead(ids: $ids) {\n      ...InboxFields\n    }\n  }\n": typeof types.MarkNotificationsReadDocument,
     "\n  mutation DeleteNotifications($id: Int) {\n    deleteNotifications(id: $id) {\n      ...InboxFields\n    }\n  }\n": typeof types.DeleteNotificationsDocument,
     "\n  mutation ClearNotifications($throughId: Int!) {\n    deleteNotifications(throughId: $throughId) {\n      ...InboxFields\n    }\n  }\n": typeof types.ClearNotificationsDocument,
-    "\n  query LibraryAlbums($library: String!, $sort: AlbumSort!) {\n    albums(library: $library, sort: $sort, limit: 5000) {\n      ...AlbumCard\n    }\n  }\n": typeof types.LibraryAlbumsDocument,
+    "\n  query LibraryAlbums($library: String!, $sort: AlbumSort!, $offset: Int!, $limit: Int!) {\n    albums(library: $library, sort: $sort, offset: $offset, limit: $limit) {\n      ...AlbumCard\n    }\n  }\n": typeof types.LibraryAlbumsDocument,
     "\n  query LibraryArtists($library: String!) {\n    artists(library: $library) {\n      ...ArtistCard\n    }\n  }\n": typeof types.LibraryArtistsDocument,
-    "\n  query LibrarySongs($library: String!, $query: String!) {\n    songs(library: $library, query: $query, limit: 300) {\n      ...MusicTrack\n    }\n  }\n": typeof types.LibrarySongsDocument,
+    "\n  query LibrarySongs($library: String!, $query: String!, $offset: Int!, $limit: Int!) {\n    songs(library: $library, query: $query, offset: $offset, limit: $limit) {\n      ...MusicTrack\n    }\n  }\n": typeof types.LibrarySongsDocument,
     "\n  query Playlists {\n    playlists {\n      ...PlaylistCard\n    }\n  }\n": typeof types.PlaylistsDocument,
     "\n  query PlayQueue {\n    playQueue {\n      tracks {\n        ...MusicTrack\n      }\n      current\n      position\n      shuffled\n      repeat\n      changedBy\n      updatedAt\n    }\n  }\n": typeof types.PlayQueueDocument,
     "\n  query Track($id: Int!) {\n    track(id: $id) {\n      ...MusicTrack\n    }\n  }\n": typeof types.TrackDocument,
@@ -174,7 +174,7 @@ type Documents = {
     "\n  query MoreByArtist($id: Int!) {\n    artist(id: $id) {\n      albums {\n        ...AlbumCard\n      }\n    }\n  }\n": typeof types.MoreByArtistDocument,
     "\n  query Artist($id: Int!) {\n    artist(id: $id) {\n      ...ArtistCard\n      coverTint\n      albums {\n        ...AlbumCard\n        releaseTypes\n      }\n      appearsOn {\n        ...AlbumCard\n      }\n      topTracks(count: 200) {\n        ...MusicTrack\n      }\n    }\n  }\n": typeof types.ArtistDocument,
     "\n  query Calendar($from: Int!, $to: Int!) {\n    calendar(from: $from, to: $to) {\n      ...CalendarEntryFields\n    }\n  }\n": typeof types.CalendarDocument,
-    "\n  query Clips($scope: ClipScope!, $kind: ClipKind, $book: Int) {\n    clips(scope: $scope, kind: $kind, book: $book) {\n      ...ClipFields\n    }\n    clipAllowance {\n      ...ClipAllowanceFields\n    }\n  }\n": typeof types.ClipsDocument,
+    "\n  query Clips($scope: ClipScope!, $kind: ClipKind, $book: Int, $after: String) {\n    clipsPage(scope: $scope, kind: $kind, book: $book, after: $after) {\n      clips {\n        ...ClipFields\n      }\n      nextCursor\n    }\n    clipAllowance {\n      ...ClipAllowanceFields\n    }\n  }\n": typeof types.ClipsDocument,
     "\n  mutation RenderClip($id: Int!) {\n    renderClip(id: $id) {\n      ...ClipFields\n    }\n  }\n": typeof types.RenderClipDocument,
     "\n  mutation ClipsUpdateClip($id: Int!, $input: ClipPatch!) {\n    updateClip(id: $id, input: $input) {\n      ...ClipFields\n    }\n  }\n": typeof types.ClipsUpdateClipDocument,
     "\n  mutation ClipsShareClip($id: Int!, $users: [Int!]!) {\n    shareClip(id: $id, users: $users) {\n      ...ClipFields\n    }\n  }\n": typeof types.ClipsShareClipDocument,
@@ -363,9 +363,9 @@ const documents: Documents = {
     "\n  mutation MarkNotificationsRead($ids: [Int!]) {\n    markNotificationsRead(ids: $ids) {\n      ...InboxFields\n    }\n  }\n": types.MarkNotificationsReadDocument,
     "\n  mutation DeleteNotifications($id: Int) {\n    deleteNotifications(id: $id) {\n      ...InboxFields\n    }\n  }\n": types.DeleteNotificationsDocument,
     "\n  mutation ClearNotifications($throughId: Int!) {\n    deleteNotifications(throughId: $throughId) {\n      ...InboxFields\n    }\n  }\n": types.ClearNotificationsDocument,
-    "\n  query LibraryAlbums($library: String!, $sort: AlbumSort!) {\n    albums(library: $library, sort: $sort, limit: 5000) {\n      ...AlbumCard\n    }\n  }\n": types.LibraryAlbumsDocument,
+    "\n  query LibraryAlbums($library: String!, $sort: AlbumSort!, $offset: Int!, $limit: Int!) {\n    albums(library: $library, sort: $sort, offset: $offset, limit: $limit) {\n      ...AlbumCard\n    }\n  }\n": types.LibraryAlbumsDocument,
     "\n  query LibraryArtists($library: String!) {\n    artists(library: $library) {\n      ...ArtistCard\n    }\n  }\n": types.LibraryArtistsDocument,
-    "\n  query LibrarySongs($library: String!, $query: String!) {\n    songs(library: $library, query: $query, limit: 300) {\n      ...MusicTrack\n    }\n  }\n": types.LibrarySongsDocument,
+    "\n  query LibrarySongs($library: String!, $query: String!, $offset: Int!, $limit: Int!) {\n    songs(library: $library, query: $query, offset: $offset, limit: $limit) {\n      ...MusicTrack\n    }\n  }\n": types.LibrarySongsDocument,
     "\n  query Playlists {\n    playlists {\n      ...PlaylistCard\n    }\n  }\n": types.PlaylistsDocument,
     "\n  query PlayQueue {\n    playQueue {\n      tracks {\n        ...MusicTrack\n      }\n      current\n      position\n      shuffled\n      repeat\n      changedBy\n      updatedAt\n    }\n  }\n": types.PlayQueueDocument,
     "\n  query Track($id: Int!) {\n    track(id: $id) {\n      ...MusicTrack\n    }\n  }\n": types.TrackDocument,
@@ -398,7 +398,7 @@ const documents: Documents = {
     "\n  query MoreByArtist($id: Int!) {\n    artist(id: $id) {\n      albums {\n        ...AlbumCard\n      }\n    }\n  }\n": types.MoreByArtistDocument,
     "\n  query Artist($id: Int!) {\n    artist(id: $id) {\n      ...ArtistCard\n      coverTint\n      albums {\n        ...AlbumCard\n        releaseTypes\n      }\n      appearsOn {\n        ...AlbumCard\n      }\n      topTracks(count: 200) {\n        ...MusicTrack\n      }\n    }\n  }\n": types.ArtistDocument,
     "\n  query Calendar($from: Int!, $to: Int!) {\n    calendar(from: $from, to: $to) {\n      ...CalendarEntryFields\n    }\n  }\n": types.CalendarDocument,
-    "\n  query Clips($scope: ClipScope!, $kind: ClipKind, $book: Int) {\n    clips(scope: $scope, kind: $kind, book: $book) {\n      ...ClipFields\n    }\n    clipAllowance {\n      ...ClipAllowanceFields\n    }\n  }\n": types.ClipsDocument,
+    "\n  query Clips($scope: ClipScope!, $kind: ClipKind, $book: Int, $after: String) {\n    clipsPage(scope: $scope, kind: $kind, book: $book, after: $after) {\n      clips {\n        ...ClipFields\n      }\n      nextCursor\n    }\n    clipAllowance {\n      ...ClipAllowanceFields\n    }\n  }\n": types.ClipsDocument,
     "\n  mutation RenderClip($id: Int!) {\n    renderClip(id: $id) {\n      ...ClipFields\n    }\n  }\n": types.RenderClipDocument,
     "\n  mutation ClipsUpdateClip($id: Int!, $input: ClipPatch!) {\n    updateClip(id: $id, input: $input) {\n      ...ClipFields\n    }\n  }\n": types.ClipsUpdateClipDocument,
     "\n  mutation ClipsShareClip($id: Int!, $users: [Int!]!) {\n    shareClip(id: $id, users: $users) {\n      ...ClipFields\n    }\n  }\n": types.ClipsShareClipDocument,
@@ -962,7 +962,7 @@ export function graphql(source: "\n  mutation ClearNotifications($throughId: Int
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
-export function graphql(source: "\n  query LibraryAlbums($library: String!, $sort: AlbumSort!) {\n    albums(library: $library, sort: $sort, limit: 5000) {\n      ...AlbumCard\n    }\n  }\n"): typeof import('./graphql').LibraryAlbumsDocument;
+export function graphql(source: "\n  query LibraryAlbums($library: String!, $sort: AlbumSort!, $offset: Int!, $limit: Int!) {\n    albums(library: $library, sort: $sort, offset: $offset, limit: $limit) {\n      ...AlbumCard\n    }\n  }\n"): typeof import('./graphql').LibraryAlbumsDocument;
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
@@ -970,7 +970,7 @@ export function graphql(source: "\n  query LibraryArtists($library: String!) {\n
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
-export function graphql(source: "\n  query LibrarySongs($library: String!, $query: String!) {\n    songs(library: $library, query: $query, limit: 300) {\n      ...MusicTrack\n    }\n  }\n"): typeof import('./graphql').LibrarySongsDocument;
+export function graphql(source: "\n  query LibrarySongs($library: String!, $query: String!, $offset: Int!, $limit: Int!) {\n    songs(library: $library, query: $query, offset: $offset, limit: $limit) {\n      ...MusicTrack\n    }\n  }\n"): typeof import('./graphql').LibrarySongsDocument;
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
@@ -1102,7 +1102,7 @@ export function graphql(source: "\n  query Calendar($from: Int!, $to: Int!) {\n 
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
-export function graphql(source: "\n  query Clips($scope: ClipScope!, $kind: ClipKind, $book: Int) {\n    clips(scope: $scope, kind: $kind, book: $book) {\n      ...ClipFields\n    }\n    clipAllowance {\n      ...ClipAllowanceFields\n    }\n  }\n"): typeof import('./graphql').ClipsDocument;
+export function graphql(source: "\n  query Clips($scope: ClipScope!, $kind: ClipKind, $book: Int, $after: String) {\n    clipsPage(scope: $scope, kind: $kind, book: $book, after: $after) {\n      clips {\n        ...ClipFields\n      }\n      nextCursor\n    }\n    clipAllowance {\n      ...ClipAllowanceFields\n    }\n  }\n"): typeof import('./graphql').ClipsDocument;
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
