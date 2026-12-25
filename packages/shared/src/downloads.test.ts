@@ -1,7 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { expect, test } from 'bun:test'
-import { bytes, countdown, downloadsForCategory, duration, episodeCode, episodeRange, relative, speed } from './downloads'
+import {
+  bytes,
+  calendarHeroWorthy,
+  calendarPollInterval,
+  calendarStageOf,
+  countdown,
+  downloadsForCategory,
+  duration,
+  episodeCode,
+  episodeRange,
+  relative,
+  speed,
+} from './downloads'
 import type { Download } from './schema'
 
 test('bulk actions select only eligible downloads in the visible category', () => {
@@ -59,4 +71,37 @@ test('episode ranges count unique episodes across grouped downloads', () => {
   expect(episodeRange(1, [download(4), download(3, 4)])).toBe('S01E03–E04')
   expect(episodeRange(1, [download(3), download(5)])).toBe('S01 · 2 episodes')
   expect(episodeRange(0, [download(1), download(2)])).toBe('2 specials')
+})
+
+test('calendar stage excludes skipped episodes from searching and polling', () => {
+  const now = 1_700_000_000_000
+  const justAired = now / 1000 - 300
+  const upcoming = now / 1000 + 3600
+
+  const skippedAired = { airAt: justAired, state: 'SKIPPED' as const, monitor: 'FUTURE' as const }
+  expect(calendarStageOf(skippedAired, now)).toBe('skipped')
+  expect(calendarHeroWorthy(skippedAired, now)).toBe(false)
+  expect(calendarPollInterval([skippedAired], now)).toBe(60_000)
+
+  const skippedUpcoming = { airAt: upcoming, state: 'SKIPPED' as const, monitor: 'FUTURE' as const }
+  expect(calendarStageOf(skippedUpcoming, now)).toBe('countdown')
+  expect(calendarHeroWorthy(skippedUpcoming, now)).toBe(false)
+  expect(calendarPollInterval([skippedUpcoming], now)).toBe(60_000)
+
+  const wantedAired = { airAt: justAired, state: 'WANTED' as const, monitor: 'FUTURE' as const }
+  expect(calendarStageOf(wantedAired, now)).toBe('searching')
+  expect(calendarHeroWorthy(wantedAired, now)).toBe(true)
+  expect(calendarPollInterval([skippedAired, wantedAired], now)).toBe(10_000)
+
+  const missingAired = { airAt: justAired, state: 'MISSING' as const, monitor: 'MISSING' as const }
+  expect(calendarStageOf(missingAired, now)).toBe('out')
+  expect(calendarPollInterval([missingAired], now)).toBe(60_000)
+
+  const grabbedAired = { airAt: justAired, state: 'GRABBED' as const, monitor: 'FUTURE' as const }
+  expect(calendarStageOf(grabbedAired, now)).toBe('downloading')
+  expect(calendarPollInterval([grabbedAired], now)).toBe(2000)
+
+  const readySkipped = { airAt: justAired, state: 'SKIPPED' as const, monitor: 'FUTURE' as const, video: { id: 1 } }
+  expect(calendarStageOf(readySkipped, now)).toBe('ready')
+  expect(calendarHeroWorthy(readySkipped, now)).toBe(true)
 })
