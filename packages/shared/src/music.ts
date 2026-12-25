@@ -115,7 +115,19 @@ export type Settings = {
   crossfade: number
 }
 
+export const SLEEP_MINUTES = [15, 30, 45, 60]
+export type SleepTimer = number | 'track' | null
+
+export function sleepLabel(timer: SleepTimer) {
+  if (timer === null) return 'Sleep timer'
+  if (timer === 'track') return 'End of track'
+  return `Pause at ${new Date(timer).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`
+}
+
 export type State<T extends MusicTrack = MusicTrack> = {
+  /** A local deadline in milliseconds, or the end of the current track. */
+  sleepTimer: SleepTimer
+  roomAsleep: boolean
   queue: Entry<T>[]
   index: number
   playing: boolean
@@ -210,6 +222,8 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
   }
 
   let state: State<T> = {
+    sleepTimer: null,
+    roomAsleep: false,
     queue: [],
     index: 0,
     playing: false,
@@ -245,6 +259,36 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
 
   let timers: ReturnType<typeof setInterval>[] = []
 
+  let deadline: ReturnType<typeof setTimeout> | null = null
+  let sleepRevision = 0
+
+  function cancelSleep() {
+    if (deadline !== null) clearTimeout(deadline)
+    deadline = null
+    if (state.sleepTimer !== null) set({ sleepTimer: null })
+  }
+
+  function expire() {
+    if (state.sleepTimer === null) return
+    const end = state.sleepTimer === 'track'
+    const e = current()
+    cancelSleep()
+    if (!e || state.remote) return
+    sleepRevision++
+    engine?.pause()
+    const resumeAt = end ? e.track.duration : shown()
+    set({ playing: false, waiting: false, resumeAt, roomAsleep: !!room })
+    host.playing?.(false)
+    if (!room) {
+      void host.nowPlaying(e.track.id, resumeAt, true).catch(() => {})
+      void save(0)
+    }
+  }
+
+  function checkSleep() {
+    if (typeof state.sleepTimer === 'number' && Date.now() >= state.sleepTimer) expire()
+  }
+
   function sound(): AudioEngine {
     if (engine) return engine
     engine = host.engine()
@@ -252,6 +296,7 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
     engine.on('track', (key) => {
       const i = state.queue.findIndex((e) => e.uid === key)
       if (i >= 0 && i !== state.index) {
+        if (state.sleepTimer === 'track') return expire()
         set({ index: i, resumeAt: 0 })
         // The decoder only knows a few tracks ahead.
         lineUp()
@@ -259,6 +304,7 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
       started(current())
     })
     engine.on('ended', () => {
+      if (state.sleepTimer === 'track') return expire()
       if (state.repeat !== 'OFF' && state.queue.length && !room) {
         void jump(state.repeat === 'ONE' ? state.index : 0, true)
       } else {
@@ -304,6 +350,7 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
 
   /** The order the decoder should go through: what's after `from`, then the start again on repeat. */
   function upcoming(from: number): Item[] {
+    if (state.sleepTimer === 'track') return []
     const q = state.queue
     if (!room && state.repeat === 'ONE') return [item(from)]
     const out: Item[] = []
@@ -357,6 +404,8 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
     const e = state.queue[i]
     if (!e) return
     const seq = ++jumpSeq
+    const revision = sleepRevision
+    if (i !== state.index && state.sleepTimer === 'track') cancelSleep()
     const start = keepPosition ? (position()?.time ?? state.resumeAt) : at
     set({ index: i, error: null, waiting: play, resumeAt: start, dismissed: false, remote: null })
     host.storage.set(DISMISSED, null)
@@ -366,14 +415,16 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
       await Promise.race([measure(e.track.id), new Promise((r) => setTimeout(r, 4000))])
       if (seq !== jumpSeq) return
     }
+    if (revision !== sleepRevision) return
     const items = [item(state.index), ...upcoming(state.index)]
     // Only a fresh start may change the rate sound goes out at; carrying on keeps it.
     await s.load(items, start, keepPosition ? undefined : (e.track.sampleRate ?? undefined))
-    if (seq !== jumpSeq) return
+    if (seq !== jumpSeq || revision !== sleepRevision) return
     s.volume(state.settings.muted ? 0 : state.settings.volume)
     if (play) {
       await s.play()
       if (!isCurrentPlay(s, seq)) return
+      if (revision !== sleepRevision) return s.pause()
       set({ playing: true })
       host.playing?.(true)
     }
@@ -392,8 +443,9 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
   function position(): { key: string; time: number } | null {
     const p = engine?.position()
     const e = current()
-    if (p && e && p.key === e.uid) return p
     if (!e) return null
+    if (!state.playing && state.resumeAt === e.track.duration) return { key: e.uid, time: state.resumeAt }
+    if (p && p.key === e.uid) return p
     const r = state.remote
     const time = r && !r.paused ? Math.min(r.position + (Date.now() - r.at) / 1000, e.track.duration) : state.resumeAt
     return { key: e.uid, time }
@@ -409,6 +461,7 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
 
   // Counts a play once enough of it was heard: half of it, or four minutes.
   function tick() {
+    checkSleep()
     const e = current()
     const p = position()
     if (!state.playing || !e || !p) return
@@ -518,6 +571,7 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
     }
     if (ticket !== following || state.room) return
     jumpSeq++
+    cancelSleep()
     if (state.playing || engine?.position()) {
       engine?.stop()
       host.playing?.(false)
@@ -536,9 +590,24 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
   }
 
   const music = {
+    sleep(minutes: number | 'track' | null) {
+      if (minutes !== null && (!current() || state.remote || state.roomAsleep)) return
+      const wasTrack = state.sleepTimer === 'track'
+      cancelSleep()
+      if (typeof minutes === 'number') {
+        const delay = minutes * 60_000
+        set({ sleepTimer: Date.now() + delay })
+        deadline = setTimeout(expire, delay)
+      } else if (minutes === 'track') set({ sleepTimer: 'track' })
+      // Stop the decoder at this track without changing the saved queue or repeat mode.
+      const hasNext = state.repeat === 'ONE' || state.index + 1 < state.queue.length
+      if (hasNext && wasTrack !== (minutes === 'track')) lineUp()
+    },
+
     /** Plays these tracks, from the one at `start`. */
     async play(tracks: T[], start = 0, shuffle = false) {
       if (!tracks.length) return
+      if (state.sleepTimer === 'track') cancelSleep()
       let queue = tracks.map(entry)
       let index = Math.max(0, Math.min(start, queue.length - 1))
       let unshuffled: Entry<T>[] | null = null
@@ -552,24 +621,32 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
     },
 
     async toggle() {
+      if (state.roomAsleep) return music.resume()
       if (room) return state.playing ? room.pause() : room.play()
       if (state.playing) return music.pause()
       return music.resume()
     },
 
     async resume() {
+      if (state.roomAsleep) return set({ roomAsleep: false })
       if (room) return room.play()
       const e = current()
       if (!e) return
       const s = sound()
       queueRevision++
       if (state.suspended) set({ suspended: false })
+      if (e.track.duration > 0 && state.resumeAt >= e.track.duration) {
+        const next = state.repeat === 'ONE' ? state.index : state.index + 1
+        return jump(next < state.queue.length ? next : 0, true)
+      }
       const loaded = s.position()
       const start = shown()
       if (loaded?.key !== e.uid || loaded.time !== start) return jump(state.index, true, false, start)
       const seq = ++jumpSeq
+      const revision = sleepRevision
       await s.play()
       if (!isCurrentPlay(s, seq)) return
+      if (revision !== sleepRevision) return s.pause()
       set({ playing: true, dismissed: false })
       host.playing?.(true)
       started(e)
@@ -641,6 +718,7 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
       const i = state.queue.findIndex((e) => e.uid === uid)
       if (i < 0) return
       if (i === state.index) {
+        if (state.sleepTimer === 'track') cancelSleep()
         const queue = state.queue.filter((e) => e.uid !== uid)
         if (!queue.length) return music.clear()
         set({ queue, index: Math.min(i, queue.length - 1) })
@@ -665,6 +743,7 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
 
     clear() {
       jumpSeq++
+      cancelSleep()
       engine?.stop()
       host.playing?.(false)
       following++
@@ -745,18 +824,20 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
     async enterRoom(code: string, control: RoomControl<T>) {
       jumpSeq++
       if (state.queue.length && !room) await save(0)
+      cancelSleep()
       engine?.stop()
       room = control
-      set({ room: code, queue: [], index: 0, playing: false, waiting: false, resumeAt: 0, dismissed: false, suspended: false, remote: null })
+      set({ roomAsleep: false, room: code, queue: [], index: 0, playing: false, waiting: false, resumeAt: 0, dismissed: false, suspended: false, remote: null })
     },
 
     /** Back to your own queue, paused where you left it. */
     async leaveRoom() {
       jumpSeq++
+      cancelSleep()
       room = null
       engine?.stop()
       host.playing?.(false)
-      set({ room: null, queue: [], index: 0, playing: false, waiting: false, remote: null })
+      set({ roomAsleep: false, room: null, queue: [], index: 0, playing: false, waiting: false, remote: null })
       restored = false
       await restore()
     },
@@ -766,6 +847,8 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
      * it. Small differences are left alone; the decoder keeps everyone gapless.
      */
     async follow(tracks: T[], index: number, time: number, playing: boolean) {
+      if (state.roomAsleep) return
+      if (state.sleepTimer === 'track' && (index !== state.index || tracks[index]?.id !== current()?.track.id)) return expire()
       const same = tracks.length === state.queue.length && tracks.every((t, i) => state.queue[i]?.track.id === t.id)
       if (!same) {
         // Keep entries that are still there, so the decoder's work isn't thrown away.
@@ -780,8 +863,10 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
       }
       if (playing && !state.playing) {
         const seq = ++jumpSeq
+        const revision = sleepRevision
         await engine!.play()
         if (!isCurrentPlay(engine!, seq)) return
+        if (revision !== sleepRevision) return engine!.pause()
         set({ playing: true })
         host.playing?.(true)
       } else if (!playing && state.playing) {
@@ -803,6 +888,7 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
     restore,
     refreshFromServer,
     followRemote,
+    checkSleep,
     /** The rate sound goes out at, once it's been set up. */
     outputRate: (): number | null => (engine ? engine.rate : null),
     /** Saves the queue now, before the app goes away. */
@@ -810,6 +896,8 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
     /** Stops playing and lets go of everything, for signing out. */
     dispose() {
       jumpSeq++
+      cancelSleep()
+      sleepRevision++
       timers.forEach(clearInterval)
       if (saving) clearTimeout(saving)
       engine?.stop()

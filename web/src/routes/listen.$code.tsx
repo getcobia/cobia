@@ -15,7 +15,7 @@ import { useTitle } from '../lib/title'
 import { guestName } from '../player/Room'
 import { type MusicTrack, cover } from '../music/api'
 import { Artists, Cover, QualityBadge } from '../music/components'
-import { Scrubber, Transport, Volume } from '../music/controls'
+import { Scrubber, SleepTimer, Transport, Volume } from '../music/controls'
 import { ListenClient, type ListenSnapshot, useListen } from '../music/listen'
 import { canControl } from '../player/sync'
 import { QueueRows } from '../music/QueueRows'
@@ -277,8 +277,9 @@ function Room({ client, info }: { client: ListenClient; info: { isHost: boolean;
               <div className="mt-2">
                 <Transport size="lg" />
               </div>
-              <div className="mx-auto mt-4 max-w-52">
-                <Volume />
+              <div className="mx-auto mt-4 flex max-w-64 items-center gap-2">
+                <div className="flex-1"><Volume /></div>
+                <SleepTimer />
               </div>
             </div>
           </div>
