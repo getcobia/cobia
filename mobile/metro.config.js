@@ -15,8 +15,13 @@ config.resolver.nodeModulesPaths = [path.resolve(__dirname, 'node_modules'), pat
 // The workspace root has web's React; everything in the app, React Native
 // included, has to use the one React Native was built for, in mobile/.
 const own = /^react(-dom)?(\/|$)/
+// Transitive expo-router packages for native tabs/toolbars that Cobia never renders
+// (pulling in @expo/ui's JS wrappers and the ~1 MB Material Symbols font).
+const unused = /^(@expo\/ui|expo-symbols)(\/|$)/
 const app = path.join(__dirname, 'package.json')
-config.resolver.resolveRequest = (context, name, platform) =>
-  context.resolveRequest(own.test(name) ? { ...context, originModulePath: app } : context, name, platform)
+config.resolver.resolveRequest = (context, name, platform) => {
+  if (unused.test(name)) return { type: 'empty' }
+  return context.resolveRequest(own.test(name) ? { ...context, originModulePath: app } : context, name, platform)
+}
 
 module.exports = withNativeWind(config, { input: './global.css' })
