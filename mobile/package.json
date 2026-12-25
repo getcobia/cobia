@@ -66,6 +66,15 @@
       "exclude": [
         "typescript"
       ]
+    },
+    "autolinking": {
+      "android": {
+        "exclude": [
+          "@expo/ui",
+          "@expo/dom-webview",
+          "@react-native-masked-view/masked-view"
+        ]
+      }
     }
   }
 }
