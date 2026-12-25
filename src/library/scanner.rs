@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
 use notify::{RecursiveMode, Watcher};
@@ -15,10 +15,35 @@ use crate::events::Event;
 use crate::media::VideoRevision;
 use crate::state::AppState;
 
-#[derive(PartialEq)]
 pub enum Request {
     Prune,
-    Scan(String),
+    Scan(ScanRequest),
+}
+
+impl PartialEq for Request {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Prune, Self::Prune) => true,
+            (Self::Scan(a), Self::Scan(b)) => a.library == b.library,
+            _ => false,
+        }
+    }
+}
+
+pub struct ScanRequest {
+    library: String,
+    active: Arc<Mutex<HashMap<String, usize>>>,
+}
+
+impl Drop for ScanRequest {
+    fn drop(&mut self) {
+        let mut active = self.active.lock().unwrap();
+        let count = active.get_mut(&self.library).unwrap();
+        *count -= 1;
+        if *count == 0 {
+            active.remove(&self.library);
+        }
+    }
 }
 
 type ScanTarget = (String, String, LibraryKind);
@@ -30,16 +55,23 @@ fn scan_targets(config: &Config) -> Vec<ScanTarget> {
 #[derive(Clone)]
 pub struct Scanner {
     tx: mpsc::UnboundedSender<Request>,
+    active: Arc<Mutex<HashMap<String, usize>>>,
 }
 
 impl Scanner {
     pub fn new() -> (Self, mpsc::UnboundedReceiver<Request>) {
         let (tx, rx) = mpsc::unbounded_channel();
-        (Self { tx }, rx)
+        (Self { tx, active: Default::default() }, rx)
     }
 
     pub fn request(&self, library: &str) {
-        let _ = self.tx.send(Request::Scan(library.to_string()));
+        *self.active.lock().unwrap().entry(library.to_string()).or_default() += 1;
+        let _ = self.tx.send(Request::Scan(ScanRequest { library: library.to_string(), active: self.active.clone() }));
+    }
+
+    pub fn scanning(&self, libraries: &[String]) -> bool {
+        let active = self.active.lock().unwrap();
+        libraries.iter().any(|name| active.contains_key(name))
     }
 
     fn reconcile(&self, previous: &[ScanTarget], current: &[ScanTarget]) {
@@ -521,14 +553,15 @@ pub fn spawn_worker(state: Arc<AppState>, mut rx: mpsc::UnboundedReceiver<Reques
             }
 
             for request in pending {
-                let Request::Scan(library) = request else {
+                let Request::Scan(request) = request else {
                     if let Err(e) = prune_removed_libraries(&state.db, &state.config.current().libraries).await {
                         tracing::error!("pruning library catalogs failed: {e:#}");
                     }
                     continue;
                 };
 
-                if let Err(e) = scan_library(&state, &library).await {
+                let library = &request.library;
+                if let Err(e) = scan_library(&state, library).await {
                     tracing::error!("scanning {library:?} failed: {e:#}");
                 }
             }
@@ -1079,7 +1112,7 @@ mod tests {
         let (scanner, mut rx) = Scanner::new();
         scanner.reconcile(&previous, &scan_targets(&config));
         assert!(matches!(rx.try_recv(), Ok(Request::Prune)));
-        assert!(matches!(rx.try_recv(), Ok(Request::Scan(name)) if name == "Mixed"));
+        assert!(matches!(rx.try_recv(), Ok(Request::Scan(req)) if req.library == "Mixed"));
         assert!(rx.try_recv().is_err());
 
         let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
@@ -1106,6 +1139,29 @@ mod tests {
             let names: String = sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).fetch_one(&db).await.unwrap();
             assert_eq!(names, expected, "{table}");
         }
+    }
+
+    #[test]
+    fn scan_status_follows_visible_requests_until_the_last_one_drops() {
+        let (scanner, mut rx) = Scanner::new();
+        let music = ["Music".to_string()];
+        scanner.request("Shows");
+        assert!(!scanner.scanning(&music));
+        scanner.request("Music");
+        assert!(scanner.scanning(&music));
+
+        let _shows = rx.try_recv().unwrap();
+        let running = rx.try_recv().unwrap();
+        assert!(scanner.scanning(&music));
+        scanner.clone().request("Music");
+        drop(running);
+        assert!(scanner.scanning(&music));
+        drop(rx.try_recv().unwrap());
+        assert!(!scanner.scanning(&music));
+
+        drop(rx);
+        scanner.request("Music");
+        assert!(!scanner.scanning(&music));
     }
 
     struct Library(PathBuf);
