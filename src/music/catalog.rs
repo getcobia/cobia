@@ -6,6 +6,7 @@ use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 use super::gain_for;
 use crate::db::now;
+use crate::error::{ApiError, ApiResult};
 
 pub const TRACK_COLUMNS: &str = "t.id, t.library, t.album_id, t.path, t.size, t.mtime, t.title, t.artist, t.artists,
     t.album, a.artist AS album_artist, t.disc, t.number, t.year, t.genres, t.mbid, t.bpm, t.comment,
@@ -787,8 +788,12 @@ pub async fn set_star(db: &SqlitePool, user_id: i64, kind: Kind, target: &str, o
     Ok(())
 }
 
-pub async fn set_rating(db: &SqlitePool, user_id: i64, kind: Kind, target: &str, rating: i64) -> sqlx::Result<()> {
-    if (1..=5).contains(&rating) {
+pub async fn set_rating(db: &SqlitePool, user_id: i64, kind: Kind, target: &str, rating: i64) -> ApiResult<()> {
+    if !(0..=5).contains(&rating) {
+        return Err(ApiError::bad_request("rating must be between 0 and 5"));
+    }
+
+    if rating != 0 {
         sqlx::query(
             "INSERT INTO ratings (user_id, kind, target, rating) VALUES (?, ?, ?, ?)
              ON CONFLICT(user_id, kind, target) DO UPDATE SET rating = excluded.rating",
@@ -1224,5 +1229,25 @@ mod tests {
         let history: Vec<i64> =
             sqlx::query_scalar("SELECT played_at FROM plays ORDER BY id").fetch_all(&db).await.unwrap();
         assert_eq!(history, [100, 110, 110, 120, 120]);
+    }
+
+    #[tokio::test]
+    async fn only_zero_clears_a_rating() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE ratings (user_id INTEGER, kind TEXT, target TEXT, rating INTEGER, PRIMARY KEY (user_id, kind, target))")
+            .execute(&db)
+            .await
+            .unwrap();
+        let rating = || sqlx::query_scalar::<_, i64>("SELECT rating FROM ratings").fetch_optional(&db);
+        set_rating(&db, 1, Kind::Track, "track.mp3", 4).await.unwrap();
+        for invalid in [-1, 6] {
+            let error = set_rating(&db, 1, Kind::Track, "track.mp3", invalid).await.unwrap_err();
+            assert_eq!(error.status, axum::http::StatusCode::BAD_REQUEST);
+            assert_eq!(rating().await.unwrap(), Some(4));
+        }
+        set_rating(&db, 1, Kind::Track, "track.mp3", 5).await.unwrap();
+        assert_eq!(rating().await.unwrap(), Some(5));
+        set_rating(&db, 1, Kind::Track, "track.mp3", 0).await.unwrap();
+        assert_eq!(rating().await.unwrap(), None);
     }
 }
