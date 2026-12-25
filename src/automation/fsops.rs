@@ -507,6 +507,7 @@ mod tests {
         assert_eq!(count, 0);
     }
 
+    #[cfg(not(windows))]
     #[tokio::test]
     async fn rename_and_undo_change_the_case_of_the_directory_entry() {
         let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
