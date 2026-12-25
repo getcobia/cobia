@@ -415,7 +415,6 @@ mod tests {
         let ext = name.rsplit('.').next().unwrap().to_string();
         Item { key: key.into(), source, size: 0, ext, gain: 1.0, crossfade }
     }
-    }
 
     fn drain(seq: &mut Sequencer, chunk: usize) -> Vec<f32> {
         let mut all = Vec::new();

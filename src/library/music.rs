@@ -1287,7 +1287,7 @@ mod tests {
                      SELECT 'Music', key, 1, 0, 'album', value, 'song', 'artist', 'The Record', 60, 'mp3', 'mp3', 0
                      FROM json_each('[null, \"Other\", \"ÉCOLE\", \"ÉCOLE\"]')")
             .execute(&mut *tx).await.unwrap();
-        derive(&mut tx, "Music", 1).await.unwrap();
+        derive(&mut tx, "Music", 1, None, &[]).await.unwrap();
         let sort: String = sqlx::query_scalar("SELECT sort_title FROM albums").fetch_one(&mut *tx).await.unwrap();
         assert_eq!(sort, "école");
     }

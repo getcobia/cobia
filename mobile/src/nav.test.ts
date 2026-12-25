@@ -49,6 +49,7 @@ test('notification links keep only the destination’s anchor', () => {
 
 test('opening a foreground toast marks only that notice as read', async () => {
   mock.module('./music/context', () => ({ useMusic: () => ({}) }))
+  mock.module('./notificationSettings', () => ({ quietHours: { get: () => ({}) } }))
   const { LiveUpdates } = await import('./components/LiveUpdates')
   const { MarkRead } = await import('./notifications')
   const queries = await import('./queries')
@@ -71,6 +72,7 @@ test('opening a foreground toast marks only that notice as read', async () => {
       return { ...observer.getCurrentResult(), mutate: (ids?: number[]) => { mutations.push(observer.mutate(ids)) }, mutateAsync: observer.mutate }
     }) as typeof query.useMutation),
     spyOn(session, 'useApi').mockReturnValue({ request, subscribe } as unknown as ReturnType<typeof session.useApi>),
+    spyOn(session, 'useSession').mockReturnValue({ api: { request, subscribe }, server: { id: 'server-1' } } as unknown as ReturnType<typeof session.useSession>),
     spyOn(queries, 'useMe').mockReturnValue({} as ReturnType<typeof queries.useMe>),
     spyOn(nav, 'useFollow').mockReturnValue(follow),
   ]

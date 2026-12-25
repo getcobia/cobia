@@ -673,7 +673,7 @@ fn book_plan(
             continue;
         }
         let Some(name) = safe_file_name(rel) else { continue };
-        out.push(Planned { from: save_path.join(rel), to: folder.join(name), episode: None, extras: Vec::new() });
+        out.push(Planned { from: save_path.join(rel), to: folder.join(name), episodes: Vec::new(), extras: Vec::new() });
     }
     if out.is_empty() {
         bail!("it has no supported book files (.epub, .fb2, .txt)");
@@ -759,7 +759,7 @@ fn music_plan(
         };
 
         if is_audio(rel) {
-            out.push(Planned { from: save_path.join(rel), to: dest_dir.join(name), episode: None, extras: Vec::new() });
+            out.push(Planned { from: save_path.join(rel), to: dest_dir.join(name), episodes: Vec::new(), extras: Vec::new() });
         } else if is_music_extra(rel) {
             extras.push((save_path.join(rel), dest_dir.join(name)));
         }
@@ -792,7 +792,7 @@ fn direct_video_plan(
         out.push(Planned {
             from: save_path.join(rel),
             to: folder.join(&name),
-            episode: None,
+            episodes: Vec::new(),
             extras: sidecars(&f.path, files, save_path, &folder, &stem),
         });
     }

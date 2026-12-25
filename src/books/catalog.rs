@@ -255,7 +255,6 @@ pub async fn save_reading(
 
 #[cfg(test)]
 mod tests {
-    use super::Reading;
 
     #[tokio::test]
     async fn reading_follows_observation_time_even_when_moving_backwards() {

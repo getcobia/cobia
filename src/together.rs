@@ -434,7 +434,7 @@ impl Room {
                         st.tracks = tracks;
                         st.act(member, "tracks", None);
                     }
-                });
+                })
             },
             Command::Name { name } => {
                 let name = name.trim();

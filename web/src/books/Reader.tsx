@@ -750,7 +750,7 @@ export function Reader({ book, quote }: { book: BookDetail; quote?: number }) {
       )}
       {supplement && (
         <Dialog label="Linked passage" onClose={() => setSupplement(null)}>
-          <div key={supplement[0].at} className="max-h-[70vh] overflow-y-auto leading-[1.75] text-ink" style={{ fontSize: text.size }}>
+          <div key={supplement[0].at} className="max-h-[70vh] overflow-y-auto leading-[1.75] text-ink" style={{ fontSize: text.style.size }}>
             {supplement.map((block, index) => (
               <BlockView key={index} block={block} index={index} files={book.files} flash={null} onJump={jump} />
             ))}

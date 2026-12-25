@@ -219,6 +219,7 @@ fn gql_req(query: &str, user: &User, token: &str) -> async_graphql::Request {
         headers: HeaderMap::new(),
         ip: None,
         secure: false,
+        passkey_origin: None,
     })
 }
 
