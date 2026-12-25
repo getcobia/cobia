@@ -3,6 +3,7 @@
 
 import { type NotificationRemoval, removeFromInbox } from '@cobia/shared/notifications'
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { toastError } from '../components/feedback'
 import { graphql } from '../gql'
 import type { InboxFieldsFragment } from '../gql/graphql'
 import { type Notice, request } from './api'
@@ -69,21 +70,43 @@ export function pillNotices(inbox: Inbox | undefined, now = Date.now() / 1000) {
   )
 }
 
-/** Marks some (or, without ids, all) as read, straight away on screen. */
-export function useMarkRead() {
-  const qc = useQueryClient()
-  return useMutation({
+type MarkReadContext = { changed: number[]; readAt: number }
+
+export function markReadOptions(qc: QueryClient) {
+  return {
     mutationFn: (ids?: number[]) => request(MarkRead, { ids }),
-    onMutate: (ids) => {
-      const now = Math.floor(Date.now() / 1000)
+    onMutate: (ids?: number[]): MarkReadContext => {
+      const readAt = Math.floor(Date.now() / 1000)
+      const changed = (qc.getQueryData<Inbox>(KEY)?.items ?? []).filter((n) => n.readAt == null && (!ids || ids.includes(n.id))).map((n) => n.id)
       qc.setQueryData<Inbox>(KEY, (inbox) => {
         if (!inbox) return inbox
-        const items = inbox.items.map((n) => (n.readAt == null && (!ids || ids.includes(n.id)) ? { ...n, readAt: now } : n))
+        const items = inbox.items.map((n) => (n.readAt == null && (!ids || ids.includes(n.id)) ? { ...n, readAt } : n))
         return { items, unread: ids ? Math.max(0, inbox.unread - inbox.items.filter((n) => n.readAt == null && ids.includes(n.id)).length) : 0 }
+      })
+      return { changed, readAt }
+    },
+    onError: (error: Error, _ids: number[] | undefined, context: MarkReadContext | undefined) => {
+      toastError(error)
+      if (!context?.changed.length) return
+      qc.setQueryData<Inbox>(KEY, (inbox) => {
+        if (!inbox) return inbox
+        let restored = 0
+        const items = inbox.items.map((n) => {
+          // Only what still carries this mutation's read time; anything another update has changed stays as it is.
+          if (!context.changed.includes(n.id) || n.readAt !== context.readAt) return n
+          restored++
+          return { ...n, readAt: null }
+        })
+        return { items, unread: inbox.unread + restored }
       })
     },
     onSettled: () => qc.invalidateQueries({ queryKey: KEY }),
-  })
+  }
+}
+
+/** Marks some (or, without ids, all) as read, straight away on screen; a failure puts back what it changed and says so. */
+export function useMarkRead() {
+  return useMutation(markReadOptions(useQueryClient()))
 }
 
 export function useRemove() {
