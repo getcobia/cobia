@@ -304,7 +304,7 @@ mod tests {
             value
         };
         assert_eq!(shape(real), shape(decoy));
-    }  }
+    }
 
     #[test]
     fn challenges_stay_capped() {
