@@ -51,6 +51,7 @@ import {
 } from './sync'
 import { Link } from '../components/Link'
 import { PictureInPicture, canPopOut } from './pip'
+import { restoreMediaSession } from '../music/player'
 
 type Quality = 'auto' | 1080 | 720 | 480
 
@@ -744,6 +745,7 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
     set('previoustrack', pb.previous ? () => goTo(pb.previous!.id) : null)
     return () => {
       for (const a of ['play', 'pause', 'seekbackward', 'seekforward', 'seekto', 'nexttrack', 'previoustrack'] as const) set(a, null)
+      restoreMediaSession()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pb, seek, seekBy, goTo, setPlayback])
