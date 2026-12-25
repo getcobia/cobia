@@ -261,6 +261,7 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
 
   let engine: AudioEngine | null = null
   let room: RoomControl<T> | null = null
+  let roomSignal: AbortSignal | undefined
 
   let timers: ReturnType<typeof setInterval>[] = []
 
@@ -515,7 +516,7 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
     if (restored) return
     restored = true
     const q = await host.queue().catch(() => null)
-    if (!q || state.queue.length || !q.tracks.length) return
+    if (!q || state.room || state.queue.length || !q.tracks.length) return
     set({
       queue: q.tracks.map(entry),
       index: q.current,
@@ -835,20 +836,24 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
     },
 
     /** Hands the controls to a room; the personal queue waits on the server meanwhile. */
-    async enterRoom(code: string, control: RoomControl<T>) {
+    async enterRoom(code: string, control: RoomControl<T>, signal?: AbortSignal) {
       jumpSeq++
       if (state.queue.length && !room) await save(0)
+      if (signal?.aborted) return
       cancelSleep()
       engine?.stop()
       room = control
+      roomSignal = signal
       set({ roomAsleep: false, room: code, queue: [], index: 0, playing: false, waiting: false, resumeAt: 0, dismissed: false, suspended: false, remote: null })
     },
 
     /** Back to your own queue, paused where you left it. */
-    async leaveRoom() {
+    async leaveRoom(signal?: AbortSignal) {
+      if (signal && signal !== roomSignal) return
       jumpSeq++
       cancelSleep()
       room = null
+      roomSignal = undefined
       engine?.stop()
       host.playing?.(false)
       set({ roomAsleep: false, room: null, queue: [], index: 0, playing: false, waiting: false, remote: null })
@@ -862,7 +867,14 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
      */
     async follow(tracks: T[], index: number, time: number, playing: boolean) {
       if (state.roomAsleep) return
+      if (!tracks.length) {
+        engine?.stop()
+        host.playing?.(false)
+        set({ queue: [], index: 0, playing: false, waiting: false, resumeAt: 0, error: null })
+        return
+      }
       if (state.sleepTimer === 'track' && (index !== state.index || tracks[index]?.id !== current()?.track.id)) return expire()
+      const wasEmpty = state.queue.length === 0
       const same = tracks.length === state.queue.length && tracks.every((t, i) => state.queue[i]?.track.id === t.id)
       if (!same) {
         // Keep entries that are still there, so the decoder's work isn't thrown away.
@@ -871,7 +883,7 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
       }
       const here = engine?.position()
       const off = !here || here.key !== state.queue[index]?.uid || state.index !== index || Math.abs(here.time - time) > (playing ? 0.35 : 1)
-      if (off) {
+      if (wasEmpty || off) {
         await jump(index, playing, false, time)
         return
       }
