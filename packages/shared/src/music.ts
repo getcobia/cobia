@@ -551,7 +551,9 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
       const s = sound()
       queueRevision++
       if (state.suspended) set({ suspended: false })
-      if (!s.position()) return jump(state.index, true, false, position()?.time ?? state.resumeAt)
+      const loaded = s.position()
+      const start = shown()
+      if (loaded?.key !== e.uid || loaded.time !== start) return jump(state.index, true, false, start)
       await s.play()
       set({ playing: true, dismissed: false })
       host.playing?.(true)
