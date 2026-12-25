@@ -70,43 +70,50 @@ export function pillNotices(inbox: Inbox | undefined, now = Date.now() / 1000) {
   )
 }
 
-type MarkReadContext = { changed: number[]; readAt: number }
+type MarkReadRollback = { changed: Set<number>; readAt: number; hiddenUnread: number; optimistic?: Inbox }
 
-export function markReadOptions(qc: QueryClient) {
-  return {
+let optimisticSeq = 0
+
+/** Marks some (or, without ids, all) as read, straight away on screen; a failure puts back what it changed and says so. */
+export function useMarkRead() {
+  const qc = useQueryClient()
+  return useMutation({
     mutationFn: (ids?: number[]) => request(MarkRead, { ids }),
-    onMutate: (ids?: number[]): MarkReadContext => {
-      const readAt = Math.floor(Date.now() / 1000)
-      const changed = (qc.getQueryData<Inbox>(KEY)?.items ?? []).filter((n) => n.readAt == null && (!ids || ids.includes(n.id))).map((n) => n.id)
-      qc.setQueryData<Inbox>(KEY, (inbox) => {
+    onMutate: (ids): MarkReadRollback => {
+      const readAt = Math.floor(Date.now() / 1000) + (optimisticSeq = (optimisticSeq % 99_999) + 1) / 100_000
+      const changed = new Set<number>()
+      let hiddenUnread = 0
+      const optimistic = qc.setQueryData<Inbox>(KEY, (inbox) => {
         if (!inbox) return inbox
-        const items = inbox.items.map((n) => (n.readAt == null && (!ids || ids.includes(n.id)) ? { ...n, readAt } : n))
-        return { items, unread: ids ? Math.max(0, inbox.unread - inbox.items.filter((n) => n.readAt == null && ids.includes(n.id)).length) : 0 }
+        const items = inbox.items.map((n) => {
+          if (n.readAt != null || (ids && !ids.includes(n.id))) return n
+          changed.add(n.id)
+          return { ...n, readAt }
+        })
+        const unread = ids ? Math.max(0, inbox.unread - changed.size) : 0
+        hiddenUnread = Math.max(0, inbox.unread - unread - changed.size)
+        return { items, unread }
       })
-      return { changed, readAt }
+      return { changed, readAt, hiddenUnread, optimistic }
     },
-    onError: (error: Error, _ids: number[] | undefined, context: MarkReadContext | undefined) => {
+    onError: (error, _ids, rollback) => {
       toastError(error)
-      if (!context?.changed.length) return
+      if (!rollback || (!rollback.changed.size && !rollback.hiddenUnread)) return
       qc.setQueryData<Inbox>(KEY, (inbox) => {
         if (!inbox) return inbox
         let restored = 0
         const items = inbox.items.map((n) => {
-          // Only what still carries this mutation's read time; anything another update has changed stays as it is.
-          if (!context.changed.includes(n.id) || n.readAt !== context.readAt) return n
+          if (!rollback.changed.has(n.id) || n.readAt !== rollback.readAt) return n
           restored++
           return { ...n, readAt: null }
         })
-        return { items, unread: inbox.unread + restored }
+        const hidden = restored > 0 || (rollback.changed.size === 0 && inbox === rollback.optimistic) ? rollback.hiddenUnread : 0
+        if (!restored && !hidden) return inbox
+        return { items, unread: inbox.unread + restored + hidden }
       })
     },
     onSettled: () => qc.invalidateQueries({ queryKey: KEY }),
-  }
-}
-
-/** Marks some (or, without ids, all) as read, straight away on screen; a failure puts back what it changed and says so. */
-export function useMarkRead() {
-  return useMutation(markReadOptions(useQueryClient()))
+  })
 }
 
 export function useRemove() {
