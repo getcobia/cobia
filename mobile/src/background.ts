@@ -39,7 +39,10 @@ export async function check(post = true) {
           // Only the active account has LiveUpdates showing toasts.
           if (AppState.currentState === 'active' && s.id === servers().active?.id) return
           if (since === undefined) return
-          const fresh = inbox.items.filter((n) => n.readAt == null && n.id > since).sort((a, b) => a.id - b.id)
+          const now = Date.now() / 1000
+          const fresh = inbox.items
+            .filter((n) => n.readAt == null && n.id > since && (n.expiresAt == null || n.expiresAt > now))
+            .sort((a, b) => a.id - b.id)
           if (post && fresh.length) postNotices(s.id, s.name, fresh.map((n) => ({ id: n.id, title: n.title, body: n.body, link: n.link })))
         } catch (e) {
           console.warn(`background check of ${s.name}:`, e)
