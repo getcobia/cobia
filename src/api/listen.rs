@@ -21,7 +21,7 @@ use crate::auth::{self, User};
 use crate::error::{ApiError, ApiResult};
 use crate::media::audio::Format;
 use crate::music::catalog::{self, Track};
-use crate::music::listen::{Command, NewRoom, Room};
+use crate::music::listen::{Command, MAX_QUEUE, NewRoom, QUEUE_TOO_LONG, Room};
 use crate::notifications;
 use crate::state::AppState;
 use crate::together::{MAX_ROOM_MESSAGE_BYTES, now_ms};
@@ -248,6 +248,10 @@ impl ListenMutation {
             return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't make public links"));
         }
 
+        if input.tracks.len() > MAX_QUEUE {
+            return Err(ApiError::bad_request(QUEUE_TOO_LONG));
+        }
+
         let libraries = crate::music::libraries(state, user);
         let tracks = catalog::tracks(&state.db, &libraries, &input.tracks).await?;
 
@@ -381,22 +385,18 @@ async fn handle(state: &AppState, room: &Arc<Room>, me: u64, user: Option<&User>
         Command::Queue { tracks, current, position } => match user {
             _ if !room.can_control(me) => Err("only the host can change the queue in this room"),
             None => Err("sign in to change what's queued"),
+            _ if tracks.len() > MAX_QUEUE => Err(QUEUE_TOO_LONG),
             Some(u) => match checked_for_room(state, u, info.host_id, &tracks).await {
-                Ok(t) if !t.is_empty() => {
-                    room.set_queue(me, t, current, position);
-                    save(Ok(())).await
-                },
+                Ok(t) if !t.is_empty() => save(room.set_queue(me, t, current, position)).await,
                 _ => Err("none of that can be played here"),
             },
         },
         Command::Add { tracks, next } => match user {
             _ if !room.can_control(me) => Err("only the host can change the queue in this room"),
             None => Err("sign in to add to the queue"),
+            _ if tracks.len() > MAX_QUEUE => Err(QUEUE_TOO_LONG),
             Some(u) => match checked_for_room(state, u, info.host_id, &tracks).await {
-                Ok(t) if !t.is_empty() => {
-                    room.add(me, t, next);
-                    save(Ok(())).await
-                },
+                Ok(t) if !t.is_empty() => save(room.add(me, t, next)).await,
                 _ => Err("none of that can be played here"),
             },
         },
