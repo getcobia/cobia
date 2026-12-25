@@ -66,7 +66,14 @@ use crate::paths::Paths;
 use crate::state::AppState;
 
 fn main() -> std::process::ExitCode {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    tune_allocator();
+
     let cli = Cli::parse();
+
+    if let Some(Command::ProbeHw { transcode }) = cli.command {
+        return probe_hw(&transcode);
+    }
 
     let paths = match Paths::resolve(&cli) {
         Ok(p) => p,
@@ -89,6 +96,30 @@ fn main() -> std::process::ExitCode {
         Command::ResetPassword { username, password } => run_async(reset_password(paths, username, password)),
         Command::RotateSecretKey => run_async(rotate_secret_key(paths)),
         Command::Serve => run_async(serve(paths)),
+        Command::ProbeHw { .. } => unreachable!(),
+    }
+}
+
+fn probe_hw(raw: &str) -> std::process::ExitCode {
+    let Ok(config) = serde_json::from_str::<config::Transcode>(raw) else {
+        return std::process::ExitCode::FAILURE;
+    };
+    let caps = media::hw::probe_capabilities(&config);
+    match serde_json::to_string(&caps) {
+        Ok(json) => {
+            println!("{json}");
+            std::process::ExitCode::SUCCESS
+        },
+        Err(_) => std::process::ExitCode::FAILURE,
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn tune_allocator() {
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+        unsafe {
+            libc::mallopt(libc::M_ARENA_MAX, 2);
+        }
     }
 }
 

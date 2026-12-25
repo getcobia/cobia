@@ -7,7 +7,7 @@ use std::path::Path;
 use std::ptr;
 use std::sync::Mutex;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::ff::{self, BufferRef, ffi};
 use crate::config::{Hardware, Transcode};
@@ -54,7 +54,7 @@ struct VaapiDeviceContext {
     driver_quirks: u32,
 }
 
-#[derive(Debug, Clone, Serialize, async_graphql::SimpleObject)]
+#[derive(Debug, Clone, Serialize, Deserialize, async_graphql::SimpleObject)]
 #[graphql(name = "Transcoding")]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
@@ -65,73 +65,156 @@ pub struct Capabilities {
     pub software_h264: bool,
 }
 
+impl Capabilities {
+    fn software_only() -> Self {
+        Self {
+            vaapi: None,
+            vaapi_error: None,
+            nvenc: None,
+            nvenc_error: None,
+            software_h264: encoder_exists("libx264"),
+        }
+    }
+}
+
+struct HwState {
+    config: Option<Transcode>,
+    device: Option<BufferRef>,
+    device_probed: bool,
+    capabilities: Option<Capabilities>,
+}
+
 pub struct Hw {
-    state: Mutex<(Option<(Transcode, BufferRef)>, Capabilities)>,
+    state: Mutex<HwState>,
 }
 
 impl Hw {
     pub fn new() -> Self {
-        Self {
-            state: Mutex::new((
-                None,
-                Capabilities {
-                    vaapi: None,
-                    vaapi_error: None,
-                    nvenc: None,
-                    nvenc_error: None,
-                    software_h264: encoder_exists("libx264"),
-                },
-            )),
-        }
+        Self { state: Mutex::new(HwState { config: None, device: None, device_probed: false, capabilities: None }) }
     }
 
     pub fn configure(&self, t: &Transcode) {
         let mut state = self.state.lock().unwrap();
 
-        if state.0.as_ref().is_some_and(|(config, _)| config == t) {
+        if state.config.as_ref() == Some(t) {
             return;
         }
-        state.0 = None;
-        state.1.vaapi = None;
-        state.1.vaapi_error = None;
-        state.1.nvenc = None;
-        state.1.nvenc_error = None;
+        state.config = Some(t.clone());
+        state.device = None;
+        state.device_probed = false;
+        state.capabilities = None;
+
         if t.hardware == Hardware::Software {
             tracing::info!("transcoding: software (x264), as configured");
-            return;
+            state.device_probed = true;
+            state.capabilities = Some(Capabilities::software_only());
         }
-        if t.hardware != Hardware::Nvenc {
-            match open_hardware(Path::new(&t.vaapi_device)) {
-                Ok((dev, vendor)) => {
-                    tracing::info!("transcoding: {API} ({vendor})");
-                    state.0 = Some((t.clone(), dev));
-                    state.1.vaapi = Some(vendor);
-                    return;
-                },
-                Err(error) => state.1.vaapi_error = Some(format!("{error:#}")),
-            }
-        }
-        if matches!(t.hardware, Hardware::Auto | Hardware::Nvenc) {
-            match open_cuda(t.cuda_device) {
-                Ok((dev, vendor)) => {
-                    tracing::info!("transcoding: NVENC ({vendor})");
-                    state.0 = Some((t.clone(), dev));
-                    state.1.nvenc = Some(vendor);
-                    return;
-                },
-                Err(error) => state.1.nvenc_error = Some(format!("{error:#}")),
-            }
-        }
-        tracing::info!(vaapi = ?state.1.vaapi_error, nvenc = ?state.1.nvenc_error, "transcoding: software (x264); hardware unavailable");
     }
 
     pub fn device(&self) -> Option<BufferRef> {
-        self.state.lock().unwrap().0.as_ref().map(|(_, device)| device.clone())
+        let config = {
+            let state = self.state.lock().unwrap();
+            if state.device_probed {
+                return state.device.clone();
+            }
+            state.config.clone()?
+        };
+
+        let (device, caps) = open_configured(&config);
+        let mut state = self.state.lock().unwrap();
+        if state.config.as_ref() == Some(&config) {
+            state.device = device.clone();
+            state.device_probed = true;
+            state.capabilities = Some(caps);
+        }
+        device
     }
 
     pub fn capabilities(&self) -> Capabilities {
-        self.state.lock().unwrap().1.clone()
+        let config = {
+            let state = self.state.lock().unwrap();
+            if let Some(caps) = &state.capabilities {
+                return caps.clone();
+            }
+            match &state.config {
+                Some(t) => t.clone(),
+                None => return Capabilities::software_only(),
+            }
+        };
+
+        // On Linux/Unix, VA-API dlopens Mesa/LLVM (~60 MiB RSS) permanently into the process.
+        // Probe capabilities in a short-lived subprocess so checking settings never bloats idle
+        // RAM.
+        #[cfg(all(unix, not(target_vendor = "apple"), not(test)))]
+        if config.hardware != Hardware::Nvenc
+            && let Some(caps) = probe_capabilities_subprocess(&config)
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.config.as_ref() == Some(&config) {
+                state.capabilities = Some(caps.clone());
+            }
+            return caps;
+        }
+
+        let (device, caps) = open_configured(&config);
+        let mut state = self.state.lock().unwrap();
+        if state.config.as_ref() == Some(&config) {
+            state.device = device;
+            state.device_probed = true;
+            state.capabilities = Some(caps.clone());
+        }
+        caps
     }
+}
+
+pub fn probe_capabilities(t: &Transcode) -> Capabilities {
+    open_configured(t).1
+}
+
+#[cfg(all(unix, not(target_vendor = "apple"), not(test)))]
+fn probe_capabilities_subprocess(t: &Transcode) -> Option<Capabilities> {
+    let exe = std::env::current_exe().ok()?;
+    let json = serde_json::to_string(t).ok()?;
+    let out = std::process::Command::new(exe)
+        .args(["probe-hw", &json])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    serde_json::from_slice(&out.stdout).ok()
+}
+
+fn open_configured(t: &Transcode) -> (Option<BufferRef>, Capabilities) {
+    let mut caps = Capabilities::software_only();
+    if t.hardware == Hardware::Software {
+        tracing::info!("transcoding: software (x264), as configured");
+        return (None, caps);
+    }
+    if t.hardware != Hardware::Nvenc {
+        match open_hardware(Path::new(&t.vaapi_device)) {
+            Ok((dev, vendor)) => {
+                tracing::info!("transcoding: {API} ({vendor})");
+                caps.vaapi = Some(vendor);
+                return (Some(dev), caps);
+            },
+            Err(error) => caps.vaapi_error = Some(format!("{error:#}")),
+        }
+    }
+    if matches!(t.hardware, Hardware::Auto | Hardware::Nvenc) {
+        match open_cuda(t.cuda_device) {
+            Ok((dev, vendor)) => {
+                tracing::info!("transcoding: NVENC ({vendor})");
+                caps.nvenc = Some(vendor);
+                return (Some(dev), caps);
+            },
+            Err(error) => caps.nvenc_error = Some(format!("{error:#}")),
+        }
+    }
+    tracing::info!(vaapi = ?caps.vaapi_error, nvenc = ?caps.nvenc_error, "transcoding: software (x264); hardware unavailable");
+    (None, caps)
 }
 
 pub fn is_cuda(device: Option<&BufferRef>) -> bool {
@@ -280,6 +363,15 @@ mod tests {
         assert!(caps.vaapi_error.is_some());
         assert!(caps.nvenc_error.is_none());
         assert!(hw.device().is_none());
+    }
+
+    #[test]
+    fn configure_is_lazy_until_probed() {
+        let hw = Hw::new();
+        hw.configure(&Transcode { hardware: Hardware::Auto, vaapi_device: "/dev/null".into(), cuda_device: u32::MAX });
+        let state = hw.state.lock().unwrap();
+        assert!(!state.device_probed);
+        assert!(state.capabilities.is_none());
     }
 
     #[test]

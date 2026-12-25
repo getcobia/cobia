@@ -226,7 +226,10 @@ impl Server {
     }
 
     async fn transcoding(&self, ctx: &Context<'_>) -> Capabilities {
-        ctx.state().media.hw.capabilities()
+        let media = ctx.state().media.clone();
+        tokio::task::spawn_blocking(move || media.hw.capabilities())
+            .await
+            .unwrap_or_else(|_| ctx.state().media.hw.capabilities())
     }
 }
 

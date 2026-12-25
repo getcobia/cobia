@@ -124,11 +124,13 @@ struct Pending {
     at: std::time::Instant,
 }
 
-/// The extension runtime, once the server has started it.
+/// The extension runtime, started lazily once at least one extension exists or is inspected.
 #[derive(Default)]
 pub struct Extensions {
     #[cfg(feature = "extensions")]
-    runtime: std::sync::OnceLock<Arc<runtime::Runtime>>,
+    state: std::sync::OnceLock<std::sync::Weak<AppState>>,
+    #[cfg(feature = "extensions")]
+    runtime: tokio::sync::OnceCell<Arc<runtime::Runtime>>,
     /// Inspected `.wasm` files, by the token installing them takes.
     #[cfg(feature = "extensions")]
     pending: std::sync::Mutex<std::collections::HashMap<String, Pending>>,
@@ -138,6 +140,40 @@ impl Extensions {
     #[cfg(feature = "extensions")]
     fn runtime(&self) -> Result<&runtime::Runtime, String> {
         self.runtime.get().map(|r| &**r).ok_or_else(|| "extensions haven't started yet".into())
+    }
+
+    #[cfg(feature = "extensions")]
+    async fn ensure_runtime(&self) -> Result<&runtime::Runtime, String> {
+        self.runtime
+            .get_or_try_init(|| async {
+                let state = self
+                    .state
+                    .get()
+                    .and_then(std::sync::Weak::upgrade)
+                    .ok_or_else(|| "extensions haven't started yet".to_string())?;
+
+                let env = runtime::Env {
+                    db: state.db.clone(),
+                    secrets: state.secrets.clone(),
+                    backend: Arc::new(backend::Server(Arc::downgrade(&state))),
+                    dir: state.paths.extensions_dir(),
+                    maintainers: signing::maintainers(),
+                };
+
+                let runtime = Arc::new(
+                    runtime::Runtime::new(env, Default::default())
+                        .map_err(|e| format!("can't start the extension runtime: {e:#}"))?,
+                );
+
+                if let Some(events) = state.events.forward() {
+                    let rt = runtime.clone();
+                    tokio::spawn(async move { rt.listen(events).await });
+                }
+
+                Ok(runtime)
+            })
+            .await
+            .map(|r| &**r)
     }
 
     /// The extensions that plug into `registry`, running or not, by ID.
@@ -173,7 +209,7 @@ impl Extensions {
         {
             use rand::RngCore;
 
-            let inspection = self.runtime()?.inspect(&wasm).await.map_err(|e| format!("{e:#}"))?;
+            let inspection = self.ensure_runtime().await?.inspect(&wasm).await.map_err(|e| format!("{e:#}"))?;
             let mut bytes = [0u8; 16];
             rand::rng().fill_bytes(&mut bytes);
             let token = hex::encode(bytes);
@@ -207,8 +243,12 @@ impl Extensions {
                 }
             };
 
-            let manifest =
-                self.runtime()?.install(wasm.to_vec(), &approved, trust).await.map_err(|e| format!("{e:#}"))?;
+            let manifest = self
+                .ensure_runtime()
+                .await?
+                .install(wasm.to_vec(), &approved, trust)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
             self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(token);
             Ok(manifest)
         }
@@ -311,32 +351,32 @@ impl Extensions {
         return Err(SaveError::Refused(OFF.into()));
     }
 
-    /// Starts the runtime and every enabled extension.
+    /// Starts the runtime and every enabled extension, deferring Wasmtime initialization until at
+    /// least one extension is installed or inspected.
     pub fn spawn(state: &Arc<AppState>) {
         #[cfg(feature = "extensions")]
         {
-            let env = runtime::Env {
-                db: state.db.clone(),
-                secrets: state.secrets.clone(),
-                backend: Arc::new(backend::Server(Arc::downgrade(state))),
-                dir: state.paths.extensions_dir(),
-                maintainers: signing::maintainers(),
-            };
+            let _ = state.extensions.state.set(Arc::downgrade(state));
+            let state = state.clone();
+            tokio::spawn(async move {
+                let has_any: bool =
+                    match sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM extensions)").fetch_one(&state.db).await {
+                        Ok(has_any) => has_any,
+                        Err(e) => {
+                            tracing::error!("can't check installed extensions: {e}");
+                            return;
+                        },
+                    };
 
-            let events = state.events.forward();
+                if !has_any {
+                    return;
+                }
 
-            match runtime::Runtime::new(env, Default::default()) {
-                Ok(runtime) => {
-                    let runtime = Arc::new(runtime);
-                    let _ = state.extensions.runtime.set(runtime.clone());
-                    if let Some(events) = events {
-                        let runtime = runtime.clone();
-                        tokio::spawn(async move { runtime.listen(events).await });
-                    }
-                    tokio::spawn(async move { runtime.start_all().await });
-                },
-                Err(e) => tracing::error!("can't start the extension runtime: {e:#}"),
-            }
+                match state.extensions.ensure_runtime().await {
+                    Ok(runtime) => runtime.start_all().await,
+                    Err(e) => tracing::error!("{e}"),
+                }
+            });
         }
 
         #[cfg(not(feature = "extensions"))]
