@@ -153,13 +153,32 @@ test('showing the tab drops links whose deadlines passed while it was suspended'
 })
 
 test('invite deadlines beyond the browser timeout limit remain scheduled', async () => {
-  jest.useFakeTimers({ now })
+  let current = now
+  const scheduled: { fn: () => void; delay: number }[] = []
+  spyOn(Date, 'now').mockImplementation(() => current)
+  const realSetTimeout = globalThis.setTimeout
+  spyOn(globalThis, 'setTimeout').mockImplementation(((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
+    if (typeof fn === 'function' && typeof delay === 'number' && delay > 1000) {
+      scheduled.push({ fn: () => fn(...args), delay })
+      return scheduled.length as unknown as ReturnType<typeof setTimeout>
+    }
+    return realSetTimeout(fn, delay, ...args)
+  }) as typeof setTimeout)
+
   const days = 30 * 24 * 60 * 60
   const timeoutLimit = 2 ** 31 - 1
   await mount([invite(1, 'Long-lived', days)])
-  await advance(timeoutLimit)
+  expect(scheduled).toHaveLength(1)
+  expect(scheduled[0].delay).toBe(timeoutLimit)
+
+  current = now + timeoutLimit
+  await act(async () => scheduled[0].fn())
   expect(revokeCount()).toBe(1)
-  await advance(days * 1000 - timeoutLimit)
+  expect(scheduled).toHaveLength(2)
+  expect(scheduled[1].delay).toBe(days * 1000 - timeoutLimit)
+
+  current = now + days * 1000
+  await act(async () => scheduled[1].fn())
   expect(revokeCount()).toBe(0)
 })
 

@@ -57,6 +57,7 @@ beforeEach(async () => {
     document: browser.document,
     matchMedia: browser.matchMedia.bind(browser),
     ResizeObserver: browser.ResizeObserver,
+    HTMLElement: browser.HTMLElement,
     HTMLInputElement: browser.HTMLInputElement,
     HTMLTextAreaElement: browser.HTMLTextAreaElement,
     HTMLSelectElement: browser.HTMLSelectElement,

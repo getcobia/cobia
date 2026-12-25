@@ -1265,10 +1265,10 @@ mod tests {
         player.change_rate(1.5);
 
         player.start_clip(&mut Vec::new());
-        assert_eq!(player.engine.as_ref().unwrap().mpv.get_property::<f64>("speed").unwrap(), 1.0);
+        assert_eq!(player.engine.as_ref().unwrap().mpv().get_property::<f64>("speed").unwrap(), 1.0);
 
         player.close_clip(&mut Vec::new());
-        assert_eq!(player.engine.as_ref().unwrap().mpv.get_property::<f64>("speed").unwrap(), 1.5);
+        assert_eq!(player.engine.as_ref().unwrap().mpv().get_property::<f64>("speed").unwrap(), 1.5);
     }
 
     #[test]
