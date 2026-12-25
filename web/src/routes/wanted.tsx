@@ -2,7 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { EllipsisVertical, Search } from 'lucide-react'
+import { EllipsisVertical, RotateCcw, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { DeleteItems, ReleaseDialog, useDeleteDownloaded } from '../components/downloads'
 import { Empty, Page, PageTitle } from '../components/Page'
@@ -86,10 +86,26 @@ function Poster({ src }: { src?: string | null }) {
   )
 }
 
-function WantedPage() {
+export function WantedError({ error, isFetching, onRetry }: { error: unknown; isFetching: boolean; onRetry: () => void }) {
+  return (
+    <Page>
+      <PageTitle>Wanted</PageTitle>
+      <Empty title="Couldn't load wanted episodes">
+        <p>{error instanceof Error && error.message ? error.message : 'Something went wrong while loading this list.'}</p>
+        <div className="mt-4">
+          <Button size="sm" onClick={onRetry} disabled={isFetching}>
+            <RotateCcw className="size-3.5" /> {isFetching ? 'Retrying…' : 'Retry'}
+          </Button>
+        </div>
+      </Empty>
+    </Page>
+  )
+}
+
+export function WantedPage() {
   const now = useNow(1000)
   const [offset, setOffset] = useState(0)
-  const { data: page } = useQuery({
+  const { data: page, isError, error, refetch, isFetching } = useQuery({
     queryKey: ['wanted', offset],
     queryFn: async () => (await request(WantedQueryDoc, { offset })).wantedPage,
     refetchInterval: 10_000,
@@ -111,6 +127,7 @@ function WantedPage() {
   }, [data, filter])
   const count = (s: Filter) => (data ?? []).filter((e) => s === 'all' || filterOf(e) === s).length
   useTitle('Wanted')
+  if (!page && isError) return <WantedError error={error} isFetching={isFetching} onRetry={() => void refetch()} />
   if (!page) return <ListSkeleton rows={3} />
 
   return (
