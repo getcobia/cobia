@@ -567,10 +567,7 @@ async fn scan_catalog(
         update_index_revision(&mut tx, name, read.len() - skipped.len(), gone.len()).await?;
     }
 
-    sqlx::query("DELETE FROM skipped WHERE library = ? AND path NOT IN (SELECT path FROM tracks)")
-        .bind(name)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query("DELETE FROM skipped WHERE library = ?").bind(name).execute(&mut *tx).await?;
 
     for (path, reason) in &skipped {
         tracing::warn!("skipped {}: {reason}", path.display());

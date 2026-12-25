@@ -87,6 +87,19 @@ fn json(v: &[String]) -> String {
 }
 
 pub async fn scan(state: &AppState, name: &str, root: &Path, download_dirs: Vec<PathBuf>) -> anyhow::Result<()> {
+    if scan_files(&state.db, &state.events, name, root, download_dirs).await? {
+        crate::books::online::wake(state);
+    }
+    Ok(())
+}
+
+pub(super) async fn scan_files(
+    db: &sqlx::SqlitePool,
+    events: &crate::events::Events,
+    name: &str,
+    root: &Path,
+    download_dirs: Vec<PathBuf>,
+) -> anyhow::Result<bool> {
     let started = std::time::Instant::now();
 
     let found = {
@@ -100,8 +113,6 @@ pub async fn scan(state: &AppState, name: &str, root: &Path, download_dirs: Vec<
         .await??
     };
 
-    let db = &state.db;
-
     let known: Vec<(i64, String, i64, i64)> =
         sqlx::query_as("SELECT id, path, size, mtime FROM books WHERE library = ?").bind(name).fetch_all(db).await?;
 
@@ -113,7 +124,7 @@ pub async fn scan(state: &AppState, name: &str, root: &Path, download_dirs: Vec<
             known.len()
         );
 
-        return Ok(());
+        return Ok(false);
     }
 
     let unchanged: HashMap<&str, (i64, i64)> = known.iter().map(|(_, p, s, m)| (p.as_str(), (*s, *m))).collect();
@@ -195,10 +206,7 @@ pub async fn scan(state: &AppState, name: &str, root: &Path, download_dirs: Vec<
         sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM books WHERE id IN ({ids})"))).execute(&mut *tx).await?;
     }
 
-    sqlx::query("DELETE FROM skipped WHERE library = ? AND path NOT IN (SELECT path FROM books)")
-        .bind(name)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query("DELETE FROM skipped WHERE library = ?").bind(name).execute(&mut *tx).await?;
 
     for (path, reason) in &skipped {
         tracing::warn!("skipped {}: {reason}", path.display());
@@ -226,7 +234,7 @@ pub async fn scan(state: &AppState, name: &str, root: &Path, download_dirs: Vec<
         skipped.len(),
     );
 
-    state.events.send(Event::ScanFinished {
+    events.send(Event::ScanFinished {
         library: name.to_string(),
         items: books as usize,
         media: books as usize,
@@ -234,9 +242,8 @@ pub async fn scan(state: &AppState, name: &str, root: &Path, download_dirs: Vec<
     });
 
     if !read.is_empty() || !gone.is_empty() {
-        state.events.send(Event::LibraryChanged { library: name.to_string() });
+        events.send(Event::LibraryChanged { library: name.to_string() });
     }
 
-    crate::books::online::wake(state);
-    Ok(())
+    Ok(true)
 }
