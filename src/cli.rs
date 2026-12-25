@@ -33,4 +33,8 @@ pub enum Command {
     },
     /// Seal every secret setting again with a new key encryption key.
     RotateSecretKey,
+    #[command(hide = true)]
+    ProbeHw {
+        config: String,
+    },
 }

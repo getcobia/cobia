@@ -70,6 +70,10 @@ fn main() -> std::process::ExitCode {
 
     let cli = Cli::parse();
 
+    if let Some(Command::ProbeHw { config }) = cli.command {
+        return probe_hw(&config);
+    }
+
     let paths = match Paths::resolve(&cli) {
         Ok(p) => p,
         Err(e) => {
@@ -91,6 +95,21 @@ fn main() -> std::process::ExitCode {
         Command::ResetPassword { username, password } => run_async(reset_password(paths, username, password)),
         Command::RotateSecretKey => run_async(rotate_secret_key(paths)),
         Command::Serve => run_async(serve(paths)),
+        Command::ProbeHw { .. } => unreachable!(),
+    }
+}
+
+fn probe_hw(raw: &str) -> std::process::ExitCode {
+    let Ok(config) = serde_json::from_str::<config::Transcode>(raw) else {
+        return std::process::ExitCode::FAILURE;
+    };
+    let caps = media::hw::probe_capabilities(&config);
+    match serde_json::to_string(&caps) {
+        Ok(json) => {
+            println!("{json}");
+            std::process::ExitCode::SUCCESS
+        },
+        Err(_) => std::process::ExitCode::FAILURE,
     }
 }
 
