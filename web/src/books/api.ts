@@ -113,8 +113,9 @@ export function byline(authors: string[]): string {
   return `${authors[0]} and ${authors.length - 1} others`
 }
 
-/** "Book 3", or "3.5" for the books between books. */
+/** "Book 3", or "Book 3.5" for the books between books. */
 export function volume(index: number | null | undefined): string | null {
-  if (index == null) return null
-  return `Book ${Number.isInteger(index) ? index : index.toFixed(1)}`
+  if (index == null || !Number.isFinite(index)) return null
+  const label = Number.isInteger(index) ? String(index) : index.toFixed(6).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '')
+  return `Book ${label}`
 }
