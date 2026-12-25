@@ -1327,18 +1327,18 @@ mod tests {
         let scan = library.scan();
         let revision = scan.items[0].media[0].revision;
         apply_scan(&db, &events, "Movies", &scan, std::time::Instant::now()).await.unwrap();
-        let id: i64 = sqlx::query_scalar("SELECT id FROM media").fetch_one(&db).await.unwrap();
-        let stored_path = path.to_str().unwrap();
+        let (id, stored_path): (i64, String) =
+            sqlx::query_as("SELECT id, path FROM media").fetch_one(&db).await.unwrap();
 
-        store_duration(&db, id, stored_path, revision, 42.0).await.unwrap();
-        store_duration(&db, id, stored_path, revision, 90.0).await.unwrap();
+        store_duration(&db, id, &stored_path, revision, 42.0).await.unwrap();
+        store_duration(&db, id, &stored_path, revision, 90.0).await.unwrap();
         let duration: Option<f64> = sqlx::query_scalar("SELECT duration FROM media").fetch_one(&db).await.unwrap();
         assert_eq!(duration, Some(42.0));
 
         std::fs::write(&path, b"other").unwrap();
         std::fs::File::open(&path).unwrap().set_modified(second + Duration::from_millis(900)).unwrap();
         apply_scan(&db, &events, "Movies", &library.scan(), std::time::Instant::now()).await.unwrap();
-        store_duration(&db, id, stored_path, revision, 90.0).await.unwrap();
+        store_duration(&db, id, &stored_path, revision, 90.0).await.unwrap();
         let row: (i64, Option<f64>) = sqlx::query_as("SELECT id, duration FROM media").fetch_one(&db).await.unwrap();
         assert_eq!(row, (id, None));
     }
