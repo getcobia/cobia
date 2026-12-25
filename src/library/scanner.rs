@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
 use notify::{RecursiveMode, Watcher};
@@ -15,10 +15,35 @@ use crate::events::Event;
 use crate::media::VideoRevision;
 use crate::state::AppState;
 
-#[derive(PartialEq)]
 pub enum Request {
     Prune,
-    Scan(String),
+    Scan(ScanRequest),
+}
+
+impl PartialEq for Request {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Prune, Self::Prune) => true,
+            (Self::Scan(a), Self::Scan(b)) => a.library == b.library,
+            _ => false,
+        }
+    }
+}
+
+pub struct ScanRequest {
+    library: String,
+    active: Arc<Mutex<HashMap<String, usize>>>,
+}
+
+impl Drop for ScanRequest {
+    fn drop(&mut self) {
+        let mut active = self.active.lock().unwrap();
+        let count = active.get_mut(&self.library).unwrap();
+        *count -= 1;
+        if *count == 0 {
+            active.remove(&self.library);
+        }
+    }
 }
 
 type ScanTarget = (String, String, LibraryKind);
@@ -30,16 +55,23 @@ fn scan_targets(config: &Config) -> Vec<ScanTarget> {
 #[derive(Clone)]
 pub struct Scanner {
     tx: mpsc::UnboundedSender<Request>,
+    active: Arc<Mutex<HashMap<String, usize>>>,
 }
 
 impl Scanner {
     pub fn new() -> (Self, mpsc::UnboundedReceiver<Request>) {
         let (tx, rx) = mpsc::unbounded_channel();
-        (Self { tx }, rx)
+        (Self { tx, active: Default::default() }, rx)
     }
 
     pub fn request(&self, library: &str) {
-        let _ = self.tx.send(Request::Scan(library.to_string()));
+        *self.active.lock().unwrap().entry(library.to_string()).or_default() += 1;
+        let _ = self.tx.send(Request::Scan(ScanRequest { library: library.to_string(), active: self.active.clone() }));
+    }
+
+    pub fn scanning(&self, libraries: &[String]) -> bool {
+        let active = self.active.lock().unwrap();
+        libraries.iter().any(|name| active.contains_key(name))
     }
 
     fn reconcile(&self, previous: &[ScanTarget], current: &[ScanTarget]) {
@@ -128,8 +160,56 @@ fn meta_info(m: &std::fs::Metadata) -> (i64, i64) {
     (m.len() as i64, mtime.map(|d| d.as_secs() as i64).unwrap_or(0))
 }
 
-pub(super) fn file_info(path: &Path) -> (i64, i64) {
+fn file_info(path: &Path) -> (i64, i64) {
     std::fs::metadata(path).map(|m| meta_info(&m)).unwrap_or((0, 0))
+}
+
+pub(super) struct FoundFile {
+    pub(super) path: PathBuf,
+    pub(super) size: i64,
+    pub(super) mtime: i64,
+}
+
+pub(super) fn walk_files(
+    root: &Path,
+    download_dirs: &[PathBuf],
+    matches: impl Fn(&Path) -> bool,
+) -> std::io::Result<Vec<FoundFile>> {
+    let mut files = Vec::new();
+    let mut visited = HashSet::from([root.canonicalize()?]);
+    walk_files_in(root, download_dirs, &matches, &mut visited, &mut files)?;
+    Ok(files)
+}
+
+fn walk_files_in(
+    dir: &Path,
+    download_dirs: &[PathBuf],
+    matches: &impl Fn(&Path) -> bool,
+    visited: &mut HashSet<PathBuf>,
+    files: &mut Vec<FoundFile>,
+) -> std::io::Result<()> {
+    for entry in sorted_entries(dir)? {
+        if is_hidden(&entry) {
+            continue;
+        }
+
+        let path = entry.path();
+        let ft = entry.file_type()?;
+        let is_dir = if ft.is_symlink() { std::fs::metadata(&path)?.is_dir() } else { ft.is_dir() };
+
+        if is_dir {
+            let canonical = path.canonicalize()?;
+
+            if !download_dirs.contains(&canonical) && visited.insert(canonical) {
+                walk_files_in(&path, download_dirs, matches, visited, files)?;
+            }
+        } else if matches(&path) {
+            let (size, mtime) = file_info(&path);
+            files.push(FoundFile { path, size, mtime });
+        }
+    }
+
+    Ok(())
 }
 
 #[cfg(feature = "torrent")]
@@ -473,14 +553,15 @@ pub fn spawn_worker(state: Arc<AppState>, mut rx: mpsc::UnboundedReceiver<Reques
             }
 
             for request in pending {
-                let Request::Scan(library) = request else {
+                let Request::Scan(request) = request else {
                     if let Err(e) = prune_removed_libraries(&state.db, &state.config.current().libraries).await {
                         tracing::error!("pruning library catalogs failed: {e:#}");
                     }
                     continue;
                 };
 
-                if let Err(e) = scan_library(&state, &library).await {
+                let library = &request.library;
+                if let Err(e) = scan_library(&state, library).await {
                     tracing::error!("scanning {library:?} failed: {e:#}");
                 }
             }
@@ -925,22 +1006,7 @@ pub fn spawn_triggers(state: Arc<AppState>) {
 
                     let download_dirs = download_dirs(&state, &config);
 
-                    paths.retain(|p| {
-                        let p = p.canonicalize().unwrap_or_else(|_| p.clone());
-                        !download_dirs.iter().any(|d| p.starts_with(d))
-                    });
-
-                    let mut hit = HashSet::new();
-
-                    for lib in &config.libraries {
-                        if let Ok(root) = lib.resolved_path(&config_dir)
-                            && paths.iter().any(|p| p.starts_with(&root))
-                        {
-                            hit.insert(lib.name.clone());
-                        }
-                    }
-
-                    for name in hit {
+                    for name in libraries_with_changes(&config, &config_dir, paths, &download_dirs) {
                         tracing::debug!("files changed in {name:?}; rescanning");
                         state.scanner.request(&name);
                     }
@@ -950,6 +1016,49 @@ pub fn spawn_triggers(state: Arc<AppState>) {
 
         drop(watchers);
     });
+}
+
+fn canonical_watch_path(path: &Path) -> PathBuf {
+    match path.canonicalize() {
+        Ok(canonical) => canonical,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // Remove and rename events can arrive after the entry has disappeared.
+            match (path.parent(), path.file_name()) {
+                (Some(parent), Some(name)) => canonical_watch_path(parent).join(name),
+                _ => path.to_path_buf(),
+            }
+        },
+        Err(_) => path.to_path_buf(),
+    }
+}
+
+fn libraries_with_changes(
+    config: &crate::config::Config,
+    config_dir: &Path,
+    paths: Vec<PathBuf>,
+    download_dirs: &[PathBuf],
+) -> HashSet<String> {
+    let events: Vec<_> = paths
+        .into_iter()
+        .filter_map(|path| {
+            let canonical = canonical_watch_path(&path);
+            (!download_dirs.iter().any(|d| canonical.starts_with(d))).then_some((path, canonical))
+        })
+        .collect();
+    let mut hit = HashSet::new();
+
+    for lib in &config.libraries {
+        let Ok(root) = lib.resolved_path(config_dir) else { continue };
+        let canonical_root = canonical_watch_path(&root);
+
+        if events.iter().any(|(path, canonical)| {
+            path.starts_with(&root) || path.starts_with(&canonical_root) || canonical.starts_with(&canonical_root)
+        }) {
+            hit.insert(lib.name.clone());
+        }
+    }
+
+    hit
 }
 
 fn watch_libraries(
@@ -1003,7 +1112,7 @@ mod tests {
         let (scanner, mut rx) = Scanner::new();
         scanner.reconcile(&previous, &scan_targets(&config));
         assert!(matches!(rx.try_recv(), Ok(Request::Prune)));
-        assert!(matches!(rx.try_recv(), Ok(Request::Scan(name)) if name == "Mixed"));
+        assert!(matches!(rx.try_recv(), Ok(Request::Scan(req)) if req.library == "Mixed"));
         assert!(rx.try_recv().is_err());
 
         let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
@@ -1030,6 +1139,29 @@ mod tests {
             let names: String = sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).fetch_one(&db).await.unwrap();
             assert_eq!(names, expected, "{table}");
         }
+    }
+
+    #[test]
+    fn scan_status_follows_visible_requests_until_the_last_one_drops() {
+        let (scanner, mut rx) = Scanner::new();
+        let music = ["Music".to_string()];
+        scanner.request("Shows");
+        assert!(!scanner.scanning(&music));
+        scanner.request("Music");
+        assert!(scanner.scanning(&music));
+
+        let _shows = rx.try_recv().unwrap();
+        let running = rx.try_recv().unwrap();
+        assert!(scanner.scanning(&music));
+        scanner.clone().request("Music");
+        drop(running);
+        assert!(scanner.scanning(&music));
+        drop(rx.try_recv().unwrap());
+        assert!(!scanner.scanning(&music));
+
+        drop(rx);
+        scanner.request("Music");
+        assert!(!scanner.scanning(&music));
     }
 
     struct Library(PathBuf);
@@ -1077,6 +1209,95 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn watcher_matches_symlinked_roots_and_filters_downloads() {
+        use std::os::unix::fs::symlink;
+
+        let library = Library::new(&["media/Show/file.mkv", "media/downloads/torrent.mkv", "media-other/file.mkv"]);
+        let root = library.0.join("media");
+        let alias = library.0.join("alias");
+        symlink(&root, &alias).unwrap();
+        symlink(library.0.join("media-other"), root.join("linked-title")).unwrap();
+
+        let config: crate::config::Config = toml::from_str(
+            r#"
+            [[library]]
+            name = "Shows"
+            path = "alias"
+            "#,
+        )
+        .unwrap();
+        let downloads = [root.join("downloads").canonicalize().unwrap()];
+        let changes = |path| libraries_with_changes(&config, &library.0, vec![path], &downloads);
+        let shows = HashSet::from(["Shows".to_owned()]);
+
+        assert_eq!(changes(root.join("Show/file.mkv").canonicalize().unwrap()), shows);
+        assert_eq!(changes(alias.join("Show/file.mkv")), shows);
+        assert_eq!(changes(root.join("Show/removed/file.mkv")), shows);
+        assert_eq!(changes(alias.join("linked-title/file.mkv")), shows);
+        assert!(changes(alias.join("downloads/torrent.mkv")).is_empty());
+        assert!(changes(alias.join("downloads/removed/torrent.mkv")).is_empty());
+        assert!(changes(library.0.join("media-other/file.mkv")).is_empty());
+    }
+
+    #[tokio::test]
+    async fn repaired_books_and_tracks_leave_the_skipped_list() {
+        use std::io::{Cursor, Write};
+
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, body) in [
+            (
+                "META-INF/container.xml",
+                r#"<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>"#,
+            ),
+            (
+                "book.opf",
+                r#"<package><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest>
+                <spine><itemref idref="c"/></spine></package>"#,
+            ),
+            ("c.xhtml", "<html><body><p>Once upon a time.</p></body></html>"),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        }
+        let epub = zip.finish().unwrap().into_inner();
+        let wav = b"RIFF(\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x04\0\0\0\x80\x80\x80\x80";
+        for (file, valid, table) in [("Book.epub", epub.as_slice(), "books"), ("Song.wav", wav.as_slice(), "tracks")] {
+            let library = Library::new(&[file]);
+            let path = library.0.join(file);
+            let db =
+                sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+            sqlx::migrate!("./migrations").run(&db).await.unwrap();
+            let events = crate::events::Events::new();
+            let scan = async || {
+                if table == "books" {
+                    crate::library::books::scan_files(&db, &events, "Test", &library.0, vec![]).await.unwrap();
+                } else {
+                    crate::library::music::scan(&db, &events, "Test", &library.0, vec![]).await.unwrap();
+                }
+                let sql = format!(
+                    "SELECT EXISTS(SELECT 1 FROM {table} WHERE path = ?1),
+                    EXISTS(SELECT 1 FROM skipped WHERE path = ?1)"
+                );
+                sqlx::query_as::<_, (bool, bool)>(sqlx::AssertSqlSafe(sql))
+                    .bind(path.to_string_lossy().to_string())
+                    .fetch_one(&db)
+                    .await
+                    .unwrap()
+            };
+
+            std::fs::write(&path, []).unwrap();
+            assert_eq!(scan().await, (false, true), "{file}");
+            std::fs::write(&path, valid).unwrap();
+            for _ in 0..3 {
+                assert_eq!(scan().await, (true, false), "{file}");
+            }
+            std::fs::write(&path, []).unwrap();
+            assert_eq!(scan().await, (true, true), "{file}");
+            assert_eq!(scan().await, (true, true), "{file}");
+        }
+    }
     #[test]
     fn unreadable_regions_make_the_scan_non_authoritative() {
         let library = Library::new(&["Good/Season 01/Good S01E01.mkv"]);
@@ -1429,5 +1650,40 @@ mod tests {
 
         db.close().await;
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn book_and_music_walks_visit_each_directory_once() {
+        use std::os::unix::fs::symlink;
+
+        let library = Library::new(&[
+            "media/a-collection/readme.txt",
+            "media/a-collection/track.mp3",
+            "external/readme.txt",
+            "external/track.mp3",
+            "downloads/readme.txt",
+            "downloads/track.mp3",
+        ]);
+        let root = library.0.join("media");
+        let linked_root = library.0.join("linked-root");
+        symlink(&root, &linked_root).unwrap();
+        symlink(&root, root.join("a-collection/parent")).unwrap();
+        symlink(root.join("a-collection"), root.join("b-alias")).unwrap();
+        symlink(library.0.join("downloads"), root.join("c-downloads")).unwrap();
+        symlink(library.0.join("external"), root.join("d-external")).unwrap();
+        let downloads = [library.0.join("downloads").canonicalize().unwrap()];
+
+        let books = walk_files(&linked_root, &downloads, |path| crate::books::Format::of(path).is_some()).unwrap();
+        assert_eq!(
+            books.into_iter().map(|f| f.path).collect::<Vec<_>>(),
+            [linked_root.join("a-collection/readme.txt"), linked_root.join("d-external/readme.txt")]
+        );
+
+        let tracks = walk_files(&linked_root, &downloads, crate::library::music::is_audio).unwrap();
+        assert_eq!(
+            tracks.into_iter().map(|f| f.path).collect::<Vec<_>>(),
+            [linked_root.join("a-collection/track.mp3"), linked_root.join("d-external/track.mp3")]
+        );
     }
 }

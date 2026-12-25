@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use super::art::invalidate_local_art_cache;
 use super::parse;
+use super::scanner::{FoundFile, walk_files};
 use crate::db::now;
 use crate::events::{Event, Events};
 
@@ -263,51 +264,7 @@ pub fn embedded_cover(path: &Path) -> Option<(Vec<u8>, String)> {
     Some((pic.data().to_vec(), mime))
 }
 
-#[derive(Debug)]
-struct Found {
-    path: PathBuf,
-    size: i64,
-    mtime: i64,
-}
-
-fn walk(root: &Path, download_dirs: &[PathBuf], out: &mut Vec<Found>) -> std::io::Result<()> {
-    let mut entries = std::fs::read_dir(root)?.collect::<std::io::Result<Vec<_>>>()?;
-    entries.sort_by_key(|e| e.file_name());
-
-    for entry in entries {
-        if entry.file_name().to_string_lossy().starts_with('.') {
-            continue;
-        }
-
-        let path = entry.path();
-        let ft = entry.file_type()?;
-        let sym_meta = if ft.is_symlink() { Some(std::fs::metadata(&path)?) } else { None };
-        let is_dir = ft.is_dir() || sym_meta.as_ref().is_some_and(|m| m.is_dir());
-
-        if is_dir {
-            let skip = !download_dirs.is_empty() && {
-                let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
-                download_dirs.iter().any(|d| d == &canonical)
-            };
-
-            if !skip {
-                walk(&path, download_dirs, out)?;
-            }
-        } else if is_audio(&path) {
-            let (size, mtime) = match sym_meta {
-                Some(m) => {
-                    let mt = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
-                    (m.len() as i64, mt.map(|d| d.as_secs() as i64).unwrap_or(0))
-                },
-                None => super::scanner::file_info(&path),
-            };
-            out.push(Found { path, size, mtime });
-        }
-    }
-    Ok(())
-}
-
-fn read_all(files: Vec<Found>) -> Vec<(Found, anyhow::Result<Tags>)> {
+fn read_all(files: Vec<FoundFile>) -> Vec<(FoundFile, anyhow::Result<Tags>)> {
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8);
     let chunk = files.len().div_ceil(threads).max(1);
     let mut files = files;
@@ -388,12 +345,7 @@ async fn scan_catalog(
     let found = {
         let root = root.to_path_buf();
 
-        tokio::task::spawn_blocking(move || {
-            let mut out = Vec::new();
-            walk(&root, &download_dirs, &mut out)?;
-            Ok::<_, std::io::Error>(out)
-        })
-        .await??
+        tokio::task::spawn_blocking(move || walk_files(&root, &download_dirs, is_audio)).await??
     };
 
     let known: Vec<(i64, String, i64, i64, String)> =
@@ -417,7 +369,7 @@ async fn scan_catalog(
         known.iter().map(|(_, p, s, m, k)| (p.as_str(), (*s, *m, k.as_str()))).collect();
     let present: HashSet<String> = found.iter().map(|f| f.path.to_string_lossy().to_string()).collect();
 
-    let (same, changed): (Vec<Found>, Vec<Found>) = found.into_iter().partition(|f| {
+    let (same, changed): (Vec<FoundFile>, Vec<FoundFile>) = found.into_iter().partition(|f| {
         unchanged.get(f.path.to_string_lossy().as_ref()).is_some_and(|&(s, m, _)| s == f.size && m == f.mtime)
     });
 
@@ -567,10 +519,7 @@ async fn scan_catalog(
         update_index_revision(&mut tx, name, read.len() - skipped.len(), gone.len()).await?;
     }
 
-    sqlx::query("DELETE FROM skipped WHERE library = ? AND path NOT IN (SELECT path FROM tracks)")
-        .bind(name)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query("DELETE FROM skipped WHERE library = ?").bind(name).execute(&mut *tx).await?;
 
     for (path, reason) in &skipped {
         tracing::warn!("skipped {}: {reason}", path.display());
@@ -899,7 +848,9 @@ async fn derive(
 
         let dir = release_dir(Path::new(&first.path)).0;
         let cover = tracks.iter().find(|t| t.embedded_art).map(|t| t.id);
-        let sort_title = first.album_sort.clone().unwrap_or_else(|| parse::sort_title(title));
+        let sort_title = most_common(tracks.iter().filter_map(|t| t.album_sort.as_deref()))
+            .map(str::to_lowercase)
+            .unwrap_or_else(|| parse::sort_title(title));
         let added = tracks.iter().map(|t| t.added_at).min().unwrap_or(ts);
 
         let album_id: i64 = sqlx::query_scalar(
@@ -1325,6 +1276,20 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(revision, last);
+    }
+
+    #[tokio::test]
+    async fn album_sort_uses_the_most_common_tag_across_tracks() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        let mut tx = db.begin().await.unwrap();
+        sqlx::query("INSERT INTO tracks (library, path, size, mtime, album_key, album_sort, title, artist, album, duration, codec, suffix, added_at)
+                     SELECT 'Music', key, 1, 0, 'album', value, 'song', 'artist', 'The Record', 60, 'mp3', 'mp3', 0
+                     FROM json_each('[null, \"Other\", \"ÉCOLE\", \"ÉCOLE\"]')")
+            .execute(&mut *tx).await.unwrap();
+        derive(&mut tx, "Music", 1).await.unwrap();
+        let sort: String = sqlx::query_scalar("SELECT sort_title FROM albums").fetch_one(&mut *tx).await.unwrap();
+        assert_eq!(sort, "école");
     }
 
     #[test]
