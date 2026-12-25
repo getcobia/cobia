@@ -173,6 +173,7 @@ pub struct Info {
 }
 
 struct State {
+    ended: bool,
     info: Info,
     host_name: String,
     settings: Settings,
@@ -258,6 +259,7 @@ impl Room {
         Self {
             code,
             st: Mutex::new(State {
+                ended: false,
                 info,
                 host_name,
                 settings,
@@ -290,31 +292,42 @@ impl Room {
     }
 
     pub fn current(&self) -> RoomUpdate {
-        self.lock().snapshot(&self.code)
+        let st = self.lock();
+
+        if st.ended { RoomUpdate::Ended } else { st.snapshot(&self.code) }
     }
 
-    fn change<R>(&self, f: impl FnOnce(&mut State, f64) -> R) -> R {
+    fn change<R>(&self, f: impl FnOnce(&mut State, f64) -> R) -> Result<R, Refusal> {
         let mut st = self.lock();
+
+        if st.ended {
+            return Err("this room has ended");
+        }
+
         let t = now_ms();
         let r = f(&mut st, t);
         st.settle(t);
         let _ = self.tx.send(st.snapshot(&self.code));
-        r
+        Ok(r)
     }
 
     pub fn close(&self) {
-        let _ = self.tx.send(RoomUpdate::Ended);
+        let mut st = self.lock();
+
+        if !st.ended {
+            st.ended = true;
+            let _ = self.tx.send(RoomUpdate::Ended);
+        }
     }
 
-    pub fn join(&self, name: String, user_id: Option<i64>, avatar: Option<i64>) -> u64 {
-        let id = self.next_member.fetch_add(1, Ordering::Relaxed);
-
+    pub fn join(&self, name: String, user_id: Option<i64>, avatar: Option<i64>) -> Option<u64> {
         self.change(|st, _| {
+            let id = self.next_member.fetch_add(1, Ordering::Relaxed);
             st.members.push(Member { id, name, user_id, avatar, status: Status::Joining, since: Instant::now() });
             st.act(id, "join", None);
-        });
-
-        id
+            id
+        })
+        .ok()
     }
 
     pub fn leave(&self, member: u64) -> bool {
@@ -323,6 +336,7 @@ impl Room {
             st.members.retain(|m| m.id != member);
             st.members.is_empty()
         })
+        .unwrap_or(false)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -362,7 +376,7 @@ impl Room {
                 self.change(|st, t| {
                     st.clock = Clock { paused: false, running: false, position, at: t, rate: st.clock.rate };
                     st.act(member, "play", Some(position));
-                });
+                })
             },
             Command::Pause { position } => {
                 let position = valid(position)?;
@@ -370,7 +384,7 @@ impl Room {
                 self.change(|st, t| {
                     st.clock = Clock { paused: true, running: false, position, at: t, rate: st.clock.rate };
                     st.act(member, "pause", Some(position));
-                });
+                })
             },
             Command::Seek { position } => {
                 let position = valid(position)?;
@@ -386,7 +400,7 @@ impl Room {
                     }
 
                     st.act(member, "seek", Some(position));
-                });
+                })
             },
             Command::Rate { rate } => {
                 if !(rate.is_finite() && (0.25..=3.0).contains(&rate)) {
@@ -397,7 +411,7 @@ impl Room {
                     st.clock.rebase(t);
                     st.clock.rate = rate;
                     st.act(member, "rate", Some(rate));
-                });
+                })
             },
             Command::Status { status } => self.change(|st, _| {
                 if let Some(m) = st.members.iter_mut().find(|m| m.id == member) {
@@ -433,7 +447,7 @@ impl Room {
                     if let Some(m) = st.members.iter_mut().find(|m| m.id == member && m.user_id.is_none()) {
                         m.name = name.to_string();
                     }
-                });
+                })
             },
             Command::Ping { .. }
             | Command::Media { .. }
@@ -443,8 +457,6 @@ impl Room {
                 unreachable!("handled by the socket")
             },
         }
-
-        Ok(())
     }
 
     pub fn set_media(&self, member: u64, id: i64, from: i64) -> bool {
@@ -464,6 +476,7 @@ impl Room {
             st.act(member, "media", None);
             true
         })
+        .unwrap_or(false)
     }
 
     pub fn set_settings(
@@ -473,7 +486,7 @@ impl Room {
         wait_for_all: Option<bool>,
         public: Option<bool>,
     ) {
-        self.change(|st, _| {
+        let _ = self.change(|st, _| {
             if let Some(c) = control {
                 st.settings.control = c;
             }
@@ -506,10 +519,16 @@ impl Room {
             st.access_revision += 1;
             true
         })
+        .unwrap_or(false)
     }
 
     fn tick(&self) {
         let mut st = self.lock();
+
+        if st.ended {
+            return;
+        }
+
         let before = st.clock.running;
         st.settle(now_ms());
 
@@ -642,6 +661,9 @@ impl Together {
     pub async fn save(&self, db: &SqlitePool, room: &Room) -> sqlx::Result<()> {
         let (info, settings, tracks, clock) = {
             let st = room.lock();
+            if st.ended {
+                return Ok(());
+            }
             (st.info.clone(), st.settings.clone(), st.tracks.clone(), st.clock)
         };
 
@@ -743,6 +765,50 @@ fn json<T: Serialize>(v: &T) -> String {
 mod tests {
     use super::*;
 
+    fn room() -> Room {
+        Room::new(
+            "test".into(),
+            Info { host_id: 1, media_id: 2, item_id: 1, library: "test".into(), public: false, invited: vec![] },
+            "host".into(),
+            Settings::default(),
+            Tracks::default(),
+            Clock { paused: true, running: false, position: 0.0, at: now_ms(), rate: 1.0 },
+        )
+    }
+
+    #[test]
+    fn ended_room_rejects_late_joins() {
+        let room = room();
+        room.close();
+        let mut updates = room.subscribe();
+
+        assert_eq!(room.join("late".into(), None, None), None);
+
+        assert!(room.is_empty());
+        assert!(matches!(room.current(), RoomUpdate::Ended));
+        assert!(matches!(updates.try_recv(), Err(broadcast::error::TryRecvError::Empty)));
+    }
+
+    #[test]
+    fn ended_room_recovers_lagged_subscribers() {
+        let room = room();
+        let mut updates = room.subscribe();
+        let member = room.join("host".into(), Some(1), None).unwrap();
+
+        for _ in 0..64 {
+            room.command(member, Command::Play { position: 0.0 }).unwrap();
+        }
+
+        let mut live_updates = room.subscribe();
+        room.close();
+
+        assert!(matches!(live_updates.try_recv(), Ok(RoomUpdate::Ended)));
+        assert!(matches!(updates.try_recv(), Err(broadcast::error::TryRecvError::Lagged(_))));
+        assert!(matches!(room.current(), RoomUpdate::Ended));
+        assert!(room.command(member, Command::Pause { position: 10.0 }).is_err());
+        assert!(matches!(live_updates.try_recv(), Err(broadcast::error::TryRecvError::Empty)));
+    }
+
     #[test]
     fn track_changes_keep_the_previous_metadata_when_a_field_is_too_long() {
         let room = Room::new(
@@ -753,7 +819,7 @@ mod tests {
             Tracks::default(),
             Clock { paused: true, running: false, position: 0.0, at: now_ms(), rate: 1.0 },
         );
-        let member = room.join("host".into(), Some(1), None);
+        let member = room.join("host".into(), Some(1), None).unwrap();
         let title = "é".repeat(MAX_TRACK_FIELD_BYTES / 2);
         let tracks = Tracks { media_id: 2, audio_title: Some(title.clone()), ..Tracks::default() };
         room.command(member, Command::Tracks { tracks }).unwrap();
@@ -773,7 +839,7 @@ mod tests {
             Tracks::default(),
             Clock { paused: true, running: false, position: 30.0, at: now_ms(), rate: 1.0 },
         );
-        let member = room.join("host".into(), Some(1), None);
+        let member = room.join("host".into(), Some(1), None).unwrap();
         for (from, to) in [(2, 3), (3, 2)] {
             assert!(room.set_media(member, to, from));
             {
@@ -855,7 +921,7 @@ mod tests {
 
         let together = Together::default();
         let occupied = together.open(&db, "occupied").await.unwrap().unwrap();
-        occupied.join("host".into(), Some(1), None);
+        occupied.join("host".into(), Some(1), None).unwrap();
         together.open(&db, "empty").await.unwrap().unwrap();
 
         sqlx::query("UPDATE watch_rooms SET last_active = ?").bind(stale).execute(&db).await.unwrap();

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_graphql::{Context, InputObject, Object};
-use axum::extract::ws::{WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -365,7 +365,7 @@ async fn connection(
     token: Option<String>,
     user: Option<User>,
     name: String,
-    socket: WebSocket,
+    mut socket: WebSocket,
 ) {
     let updates = room.subscribe();
     let user_id = user.as_ref().map(|u| u.id);
@@ -381,7 +381,10 @@ async fn connection(
     if authorize().await.is_err() {
         return;
     }
-    let me = room.join(name, user_id, user.as_ref().and_then(|u| u.avatar));
+    let Some(me) = room.join(name, user_id, user.as_ref().and_then(|u| u.avatar)) else {
+        let _ = socket.send(Message::Text(r#"{"type":"ended"}"#.into())).await;
+        return;
+    };
 
     room_socket::run(
         socket,
