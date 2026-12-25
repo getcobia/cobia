@@ -189,6 +189,26 @@ impl Editor {
         self.variables.pointer(&self.path).unwrap_or(&Value::Null)
     }
 
+    fn reindex_drafts(&mut self, list: &str, map: impl Fn(usize) -> Option<usize>) {
+        let prefix = format!("{list}/");
+        for drafts in [&mut self.text, &mut self.invalid] {
+            for (path, value) in std::mem::take(drafts) {
+                let Some(rest) = path.strip_prefix(&prefix) else {
+                    drafts.insert(path, value);
+                    continue;
+                };
+                let end = rest.find('/').unwrap_or(rest.len());
+                let Ok(index) = rest[..end].parse() else {
+                    drafts.insert(path, value);
+                    continue;
+                };
+                if let Some(new) = map(index) {
+                    drafts.insert(format!("{prefix}{new}{}", &rest[end..]), value);
+                }
+            }
+        }
+    }
+
     fn change(&mut self, path: &str, value: Value) {
         if let Some(slot) = self.variables.pointer_mut(path) {
             *slot = value;
@@ -462,7 +482,7 @@ impl Settings {
                             Some(manage::Go::Page(id)) => {
                                 self.tab = Tab::Extension;
                                 self.manage.open(&id);
-                                self.extensions.open(id);
+                                self.extensions.reload_page(id);
                             },
                             None => {},
                         }
@@ -504,10 +524,22 @@ impl Settings {
                             return;
                         }
                         self.selected_renames.clear();
-                        self.result = Some(value);
-                        self.notice = Some("Saved".into());
                         self.editor = None;
                         self.error = None;
+                        self.notice = Some("Saved".into());
+                        if let Some(applied) = value.get("applyRenames") {
+                            let renamed = applied["renamed"].as_u64().unwrap_or_default();
+                            let problems = applied["problems"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>();
+                            self.notice = (renamed > 0)
+                                .then(|| format!("Renamed {renamed} file{}", if renamed == 1 { "" } else { "s" }));
+                            self.error = (!problems.is_empty()).then(|| problems.join("\n"));
+                        }
+                        self.result = Some(value);
                         self.invalidate();
                     },
                     Err(error) => self.error = Some(error.message),
@@ -608,8 +640,11 @@ impl Settings {
                     && index < list.len()
                 {
                     list.remove(index);
-                    editor.text.clear();
-                    editor.invalid.clear();
+                    editor.reindex_drafts(&path, |i| match i.cmp(&index) {
+                        std::cmp::Ordering::Less => Some(i),
+                        std::cmp::Ordering::Equal => None,
+                        std::cmp::Ordering::Greater => Some(i - 1),
+                    });
                 }
             },
             Message::Move(path, index, delta) => {
@@ -621,9 +656,17 @@ impl Settings {
                 {
                     let target = index as i32 + delta;
                     if target >= 0 && (target as usize) < list.len() && index < list.len() {
-                        list.swap(index, target as usize);
-                        editor.text.clear();
-                        editor.invalid.clear();
+                        let target = target as usize;
+                        list.swap(index, target);
+                        editor.reindex_drafts(&path, |i| {
+                            Some(if i == index {
+                                target
+                            } else if i == target {
+                                index
+                            } else {
+                                i
+                            })
+                        });
                     }
                 }
             },
@@ -855,6 +898,56 @@ mod tests {
         assert!(!state.cache.contains_key("Invites"));
     }
     #[test]
+    fn removing_a_resolution_keeps_invalid_seeders_until_corrected() {
+        let mut state = Settings::default();
+        let mut effects = vec![];
+        let api = api();
+        let editor = Editor::new(
+            "Profile",
+            "UpdateProfile",
+            "ProfileInput",
+            "/input",
+            json!({"name":"HD","input":{"minSeeders":1,"resolutions":["1080p","720p"]}}),
+        );
+        state.update(Message::Edit(editor), &api, &mut effects);
+        let seeders = "/input/minSeeders";
+        state.update(Message::Text(seeders.into(), "abc".into(), "Int"), &api, &mut effects);
+        state.update(Message::Remove("/input/resolutions".into(), 0), &api, &mut effects);
+        let editor = state.editor.as_ref().unwrap();
+        assert_eq!(editor.text[seeders], "abc");
+        assert!(editor.invalid.contains_key(seeders));
+        assert_eq!(editor.value()["resolutions"], json!(["720p"]));
+        state.update(Message::Save, &api, &mut effects);
+        assert!(effects.is_empty());
+        state.update(Message::Text(seeders.into(), "3".into(), "Int"), &api, &mut effects);
+        state.update(Message::Save, &api, &mut effects);
+        assert_eq!(effects.len(), 1);
+    }
+
+    #[test]
+    fn list_drafts_follow_swaps_and_removals() {
+        let mut state = Settings::default();
+        let mut effects = vec![];
+        let api = api();
+        let editor = Editor::new("List", "Update", "List", "", json!({"items":[{"n":1},{"n":2},{"n":3}]}));
+        state.update(Message::Edit(editor), &api, &mut effects);
+        state.update(Message::Text("/items/0/n".into(), "-".into(), "Int"), &api, &mut effects);
+        state.update(Message::Text("/items/1/n".into(), "02".into(), "Int"), &api, &mut effects);
+        state.update(Message::Move("/items".into(), 0, 1), &api, &mut effects);
+        let editor = state.editor.as_ref().unwrap();
+        assert_eq!(editor.text["/items/0/n"], "02");
+        assert_eq!(editor.text["/items/1/n"], "-");
+        assert!(editor.invalid.contains_key("/items/1/n"));
+        state.update(Message::Remove("/items".into(), 0), &api, &mut effects);
+        let editor = state.editor.as_ref().unwrap();
+        assert_eq!(editor.text["/items/0/n"], "-");
+        assert!(editor.invalid.contains_key("/items/0/n"));
+        state.update(Message::Remove("/items".into(), 0), &api, &mut effects);
+        let editor = state.editor.as_ref().unwrap();
+        assert!(editor.text.is_empty() && editor.invalid.is_empty());
+    }
+
+    #[test]
     fn failed_save_retains_draft_and_invalid_numbers_block_save() {
         let mut state = Settings::default();
         let mut effects = vec![];
@@ -880,6 +973,16 @@ mod tests {
         assert_eq!(state.editor.as_ref().unwrap().variables["maxUses"], 2);
         assert_eq!(state.error.as_deref(), Some("Not allowed"));
     }
+    #[test]
+    fn rename_result_shows_both_success_and_companion_problem() {
+        let mut state = Settings::default();
+        let problem = "Couldn't rename Show.en.srt";
+        let result = json!({"applyRenames":{"renamed":1,"problems":[problem]}});
+        state.update(Message::Done(0, Ok(Arc::new(result))), &api(), &mut vec![]);
+        assert_eq!(state.notice.as_deref(), Some("Renamed 1 file"));
+        assert_eq!(state.error.as_deref(), Some(problem));
+    }
+
     #[test]
     fn invalidation_during_load_and_old_sessions_do_not_lose_updates() {
         let mut state = Settings::default();

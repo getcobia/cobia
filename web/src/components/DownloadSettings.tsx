@@ -102,6 +102,10 @@ const RenameSuggestions = graphql(`
       dst
       reason
       confidence
+      companions {
+        src
+        dst
+      }
     }
   }
 `)
@@ -161,7 +165,7 @@ import { ask } from './feedback'
 import { MonitorPicker } from './downloads'
 import { Card, Row, useSave, useSettings } from './SettingsKit'
 import { Squircle } from './Squircle'
-import { Badge, Button, Checkbox, Dialog, Field, IconButton, Input, Segmented, Select, Spinner, Tip, Toggle, ToggleChip } from './ui'
+import { Badge, Button, Checkbox, CsvInput, Dialog, Field, IconButton, Input, Segmented, Select, Spinner, Tip, Toggle, ToggleChip } from './ui'
 
 /** A draft of one config section with save/discard, like the Server tab. */
 function useDraft<K extends Section>(key: K) {
@@ -536,9 +540,9 @@ function SourceDialog({ source, onClose }: { source: SourceConfig | null; onClos
             )}
             {s.kind === 'TORZNAB' && (
               <Field label="Categories" hint="Comma-separated, e.g. 5070 for anime. Empty searches everything.">
-                <Input
-                  value={(s.categories ?? []).join(', ')}
-                  onChange={(e) => set({ categories: e.target.value.split(',').map((x) => Number(x.trim())).filter((x) => x > 0) })}
+                <CsvInput
+                  value={s.categories ?? []}
+                  onChange={(items) => set({ categories: items.map(Number).filter((x) => x > 0) })}
                 />
               </Field>
             )}
@@ -880,6 +884,9 @@ export function RenamesSettings() {
         )}
         {apply.data && apply.data.problems.length > 0 && (
           <div className="mb-3 space-y-1">
+            {apply.data.renamed > 0 && (
+              <p className="text-xs text-ink-3">Renamed {apply.data.renamed} file{apply.data.renamed === 1 ? '' : 's'}</p>
+            )}
             {apply.data.problems.map((p) => (
               <p key={p} className="text-xs text-danger">
                 {p}
@@ -901,6 +908,9 @@ export function RenamesSettings() {
                     <Checkbox checked={selected.has(s.id)} onChange={() => toggle(s.id)} className="mt-1" />
                     <div className="min-w-0 flex-1">
                       <Diff from={s.src} to={s.dst} root={s.root} />
+                      {s.companions.map((file) => (
+                        <Diff key={file.src} from={file.src} to={file.dst} root={s.root} />
+                      ))}
                       <p className="mt-1 flex items-center gap-2 text-xs text-ink-3">
                         {s.reason}
                         {s.confidence === 'LOW' && <Badge tone="warn">guess</Badge>}

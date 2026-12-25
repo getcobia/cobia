@@ -24,7 +24,9 @@ import type { SearchSubtitlesQuery, TitleDownloadsQuery } from '../gql/graphql'
 import { type Episode, type Item, type Provider, type SeriesEpisode, request } from '../lib/api'
 import { airs, duration, shortDate, speed, useFeatures } from '../lib/downloads'
 import { useMe, useSubtitlesOn } from '../lib/hooks'
+import { invalidatePlayback } from '../lib/live'
 import { remember } from '../lib/recents'
+import { createSubtitleDownloadState, finishSubtitleDownload, startSubtitleDownload, subtitleDownloadStatus } from '../lib/subtitleDownloads'
 import { useThemeSongs } from '../lib/themeSongs'
 import { preload, useFetching } from '../lib/refreshing'
 import { awaitTint, tintPending, titleTint } from '../lib/tint'
@@ -356,7 +358,7 @@ function TitlePage() {
       )}
       {series?.next && <NextEpisode series={series} />}
       {can?.manageShows && features && item.kind === 'SHOW' && series !== undefined && (
-        <SeriesPanel item={item} series={series && 'counts' in series ? series : null} season={season} />
+        <SeriesPanel key={item.id} item={item} series={series && 'counts' in series ? series : null} season={season} />
       )}
       {can?.editMetadata && item.matchState === 'UNMATCHED' && (
         <p className="text-sm text-ink-3">
@@ -1040,7 +1042,16 @@ function SubtitlesDialog({ videoId, title, onClose }: { videoId: number; title: 
   const [queryInput, setQueryInput] = useState('')
   const [langsInput, setLangsInput] = useState('')
   const [submitted, setSubmitted] = useState<{ query: string | null; languages: string[] | null }>({ query: null, languages: null })
-  const [downloaded, setDownloaded] = useState<Set<number>>(() => new Set())
+  const [downloads, setDownloads] = useState(createSubtitleDownloadState)
+  const inFlight = useRef(new Set<number>())
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
 
   const { data, isFetching, error } = useQuery({
     queryKey: ['subtitles-search', videoId, submitted.languages, submitted.query],
@@ -1058,24 +1069,33 @@ function SubtitlesDialog({ videoId, title, onClose }: { videoId: number; title: 
           foreignPartsOnly: c.foreignPartsOnly,
         },
       }),
+    onMutate: (c) => {
+      inFlight.current.add(c.fileId)
+      setDownloads((prev) => startSubtitleDownload(prev, c.fileId))
+    },
     onSuccess: ({ downloadSubtitle }, c) => {
-      setDownloaded((prev) => new Set(prev).add(c.fileId))
+      setDownloads((prev) => finishSubtitleDownload(prev, c.fileId, true))
       toast({
         title: `Saved ${downloadSubtitle.filename}`,
         body: downloadSubtitle.remaining != null ? `${downloadSubtitle.remaining} remaining today` : undefined,
         tone: 'ok',
       })
-      void qc.invalidateQueries({ queryKey: ['playback', videoId] })
+      void invalidatePlayback(qc, videoId)
       void qc.invalidateQueries({ queryKey: ['item'] })
     },
-    onError: toastError,
+    onError: (err, c) => {
+      setDownloads((prev) => finishSubtitleDownload(prev, c.fileId, false))
+      toastError(err)
+    },
+    onSettled: (_data, _err, c) => {
+      inFlight.current.delete(c.fileId)
+    },
   })
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center bg-shade/50 px-4 pt-[10vh] animate-[fade_120ms_ease-out]"
       onPointerDown={(e) => e.target === e.currentTarget && onClose()}
-      onKeyDown={(e) => e.key === 'Escape' && onClose()}
     >
       <div className="w-full max-w-2xl animate-[pop_140ms_ease-out]">
         <Panel radius={18} className="p-4">
@@ -1089,7 +1109,7 @@ function SubtitlesDialog({ videoId, title, onClose }: { videoId: number; title: 
             }}
           >
             <div className="min-w-0 flex-1">
-              <Input value={queryInput} onChange={(e) => setQueryInput(e.target.value)} placeholder="Filter by title or release (optional)" />
+              <Input autoFocus value={queryInput} onChange={(e) => setQueryInput(e.target.value)} placeholder="Filter by title or release (optional)" />
             </div>
             <div className="w-36 shrink-0">
               <Input value={langsInput} onChange={(e) => setLangsInput(e.target.value)} placeholder="en, es" />
@@ -1110,8 +1130,9 @@ function SubtitlesDialog({ videoId, title, onClose }: { videoId: number; title: 
             )}
             {!isFetching &&
               data?.map((c) => {
-                const done = downloaded.has(c.fileId)
-                const pending = download.isPending && download.variables?.fileId === c.fileId
+                const status = subtitleDownloadStatus(downloads, c.fileId)
+                const done = status === 'done'
+                const pending = status === 'pending'
                 return (
                   <Squircle key={c.fileId} radius={12} className="flex items-center gap-3 p-2.5 transition-colors hover:bg-hover">
                     <div className="min-w-0 flex-1">
@@ -1132,7 +1153,10 @@ function SubtitlesDialog({ videoId, title, onClose }: { videoId: number; title: 
                       size="sm"
                       variant={done ? 'plain' : 'quiet'}
                       disabled={done || pending}
-                      onClick={() => download.mutate(c)}
+                      onClick={() => {
+                        if (done || pending || inFlight.current.has(c.fileId)) return
+                        download.mutate(c)
+                      }}
                     >
                       {done ? <Check className="size-3.5" /> : <Download className="size-3.5" />}
                       {done ? 'Saved' : pending ? 'Saving…' : 'Download'}

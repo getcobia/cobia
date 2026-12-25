@@ -5,11 +5,17 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { graphql } from '../gql'
-import { type Clip, type ClipAllowance, type Playback, type SubtitleTrack, request } from './api'
+import { ApiError, type Clip, type ClipAllowance, type Playback, type SubtitleTrack, request } from './api'
 import { useClipsOn } from './hooks'
 
 /** A list of clips, and what you may do with them. */
 export type ClipList = { clips: Clip[]; you: ClipAllowance }
+
+export function clipLoadState(data: unknown, isError: boolean) {
+  if (data != null) return 'ready'
+  if (isError) return 'error'
+  return data === null ? 'missing' : 'pending'
+}
 
 export const burnable = (s: SubtitleTrack) => s.supported || s.image
 
@@ -126,6 +132,26 @@ const ClipQuery = graphql(`
 `)
 
 export const fetchClip = async (id: number) => (await request(ClipQuery, { id })).clip
+
+export function clipRenderFailure(
+  clip: Pick<Clip, 'state' | 'error' | 'canManage'> & { source: Pick<Clip['source'], 'status'> },
+  error: unknown,
+) {
+  if (clip.state !== 'EVICTED' && clip.state !== 'FAILED') return null
+  if (error instanceof ApiError && ['CONFLICT', 'NOT_FOUND', 'FORBIDDEN'].includes(error.code)) {
+    return { message: error.message, retry: false }
+  }
+  if (clip.state === 'EVICTED') {
+    if (clip.source.status === 'GONE') return { message: 'The source video is no longer available.', retry: false }
+    if (clip.source.status === 'CHANGED') return { message: 'The source video has changed.', retry: false }
+    if (error) return { message: 'The render could not be started.', retry: true }
+    return null
+  }
+  return {
+    message: error ? 'The render could not be started.' : (clip.error ?? 'It didn’t render.'),
+    retry: clip.canManage && clip.source.status === 'OK',
+  }
+}
 
 const RenderingQuery = graphql(`
   query RenderingClips {

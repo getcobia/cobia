@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_graphql::{Context, InputObject, Object};
-use axum::extract::ws::{WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -23,7 +23,7 @@ use crate::auth::{self, User};
 use crate::error::{ApiError, ApiResult};
 use crate::notifications;
 use crate::state::AppState;
-use crate::together::{Command, Room, Tracks, now_ms};
+use crate::together::{Command, MAX_ROOM_MESSAGE_BYTES, Room, Tracks, now_ms};
 
 pub(super) async fn enter(state: &AppState, code: &str, headers: &HeaderMap) -> ApiResult<(Arc<Room>, Option<User>)> {
     let token = auth::token_from(headers);
@@ -211,6 +211,20 @@ impl RoomMutation {
 
         let position = if input.position.is_finite() { input.position } else { 0.0 };
         let t = input.tracks;
+        let tracks = Tracks {
+            media_id: input.video_id,
+            audio: t.audio,
+            audio_language: t.audio_language,
+            audio_title: t.audio_title,
+            audio_channels: t.audio_channels,
+            audio_codec: t.audio_codec,
+            subtitle: t.subtitle,
+            subtitle_language: t.subtitle_language,
+            subtitle_title: t.subtitle_title,
+            subtitle_forced: t.subtitle_forced,
+            subtitle_codec: t.subtitle_codec,
+        };
+        tracks.validate().map_err(ApiError::bad_request)?;
 
         let room = state
             .together
@@ -223,19 +237,7 @@ impl RoomMutation {
                     item_id,
                     library,
                     public: input.public,
-                    tracks: Tracks {
-                        media_id: input.video_id,
-                        audio: t.audio,
-                        audio_language: t.audio_language,
-                        audio_title: t.audio_title,
-                        audio_channels: t.audio_channels,
-                        audio_codec: t.audio_codec,
-                        subtitle: t.subtitle,
-                        subtitle_language: t.subtitle_language,
-                        subtitle_title: t.subtitle_title,
-                        subtitle_forced: t.subtitle_forced,
-                        subtitle_codec: t.subtitle_codec,
-                    },
+                    tracks,
                     position,
                     paused: input.paused,
                 },
@@ -276,7 +278,10 @@ pub async fn socket(
             .unwrap_or_else(|| format!("Guest {}", GUEST_NAMES.choose(&mut rand::rng()).unwrap_or(&"Guest"))),
     };
 
-    Ok(ws.on_upgrade(move |socket| connection(state, room, token, user, name, socket)))
+    Ok(ws
+        .max_message_size(MAX_ROOM_MESSAGE_BYTES)
+        .max_frame_size(MAX_ROOM_MESSAGE_BYTES)
+        .on_upgrade(move |socket| connection(state, room, token, user, name, socket)))
 }
 
 async fn connection(
@@ -285,7 +290,7 @@ async fn connection(
     token: Option<String>,
     user: Option<User>,
     name: String,
-    socket: WebSocket,
+    mut socket: WebSocket,
 ) {
     let updates = room.subscribe();
     let user_id = user.as_ref().map(|u| u.id);
@@ -301,7 +306,10 @@ async fn connection(
     if authorize().await.is_err() {
         return;
     }
-    let me = room.join(name, user_id, user.as_ref().and_then(|u| u.avatar));
+    let Some(me) = room.join(name, user_id, user.as_ref().and_then(|u| u.avatar)) else {
+        let _ = socket.send(Message::Text(r#"{"type":"ended"}"#.into())).await;
+        return;
+    };
 
     room_socket::run(
         socket,

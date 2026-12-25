@@ -6,6 +6,7 @@ use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 use super::gain_for;
 use crate::db::now;
+use crate::error::{ApiError, ApiResult};
 
 pub const TRACK_COLUMNS: &str = "t.id, t.library, t.album_id, t.path, t.size, t.mtime, t.title, t.artist, t.artists,
     t.album, a.artist AS album_artist, t.disc, t.number, t.year, t.genres, t.mbid, t.bpm, t.comment,
@@ -497,18 +498,22 @@ pub async fn albums(
             q.push(" ORDER BY a.sort_title, a.id");
         },
         AlbumOrder::Artist => {
-            q.push(" ORDER BY lower(a.artist), a.year, a.sort_title");
+            q.push(" ORDER BY lower(a.artist), a.year, a.sort_title, a.id");
         },
         AlbumOrder::Year => {
             let desc = filter.years.is_some_and(|(from, to)| from > to);
-            q.push(if desc { " ORDER BY a.year DESC, a.sort_title" } else { " ORDER BY a.year, a.sort_title" });
+            q.push(if desc {
+                " ORDER BY a.year DESC, a.sort_title, a.id"
+            } else {
+                " ORDER BY a.year, a.sort_title, a.id"
+            });
         },
         AlbumOrder::Random => {
             q.push(" ORDER BY random()");
         },
         AlbumOrder::Recent => {
             q.push(format!(" AND {played}")).push_bind(user_id).push(") IS NOT NULL");
-            q.push(format!(" ORDER BY {played}")).push_bind(user_id).push(") DESC");
+            q.push(format!(" ORDER BY {played}")).push_bind(user_id).push(") DESC, a.id");
         },
         AlbumOrder::Frequent => {
             let count = "(SELECT COUNT(*) FROM plays p JOIN tracks t ON t.path = p.track_path WHERE t.album_id = a.id AND p.user_id = ";
@@ -540,14 +545,13 @@ pub async fn album_artists_index(db: &SqlitePool, libraries: &[String]) -> sqlx:
     q.build_query_as().fetch_all(db).await
 }
 
-fn words(query: &str) -> Vec<String> {
-    let q = query.trim().trim_matches('"').trim();
-    q.split_whitespace().map(str::to_lowercase).collect()
+fn search_text(query: &str) -> &str {
+    query.trim().trim_matches('"').trim()
 }
 
-fn push_words(q: &mut QueryBuilder<Sqlite>, columns: &str, words: &[String]) {
-    for w in words {
-        q.push(format!(" AND instr(lower({columns}), ")).push_bind(w.clone()).push(") > 0");
+fn push_words(q: &mut QueryBuilder<Sqlite>, columns: &str, query: &str) {
+    for word in query.split_whitespace() {
+        q.push(format!(" AND ({columns}) REGEXP ")).push_bind(format!("(?i){}", regex::escape(word)));
     }
 }
 
@@ -559,10 +563,10 @@ pub async fn search_artists(
     offset: i64,
     limit: i64,
 ) -> sqlx::Result<Vec<Artist>> {
-    let w = words(query);
+    let query = search_text(query);
     let mut q = QueryBuilder::new(format!("SELECT {ARTIST_COLUMNS} FROM artists r WHERE "));
     in_libraries(&mut q, "r.library", libraries);
-    push_words(&mut q, "r.name", &w);
+    push_words(&mut q, "r.name", query);
     q.push(" ORDER BY r.sort_name, r.id LIMIT ").push_bind(limit).push(" OFFSET ").push_bind(offset);
     q.build_query_as().fetch_all(db).await
 }
@@ -574,12 +578,35 @@ pub async fn search_albums(
     offset: i64,
     limit: i64,
 ) -> sqlx::Result<Vec<Album>> {
-    let w = words(query);
+    let query = search_text(query);
     let mut q = QueryBuilder::new(format!("SELECT {ALBUM_COLUMNS} FROM albums a WHERE "));
     in_libraries(&mut q, "a.library", libraries);
-    push_words(&mut q, "a.title || ' ' || a.artist", &w);
+    push_words(&mut q, "a.title || ' ' || a.artist", query);
     q.push(" ORDER BY a.sort_title, a.id LIMIT ").push_bind(limit).push(" OFFSET ").push_bind(offset);
     q.build_query_as().fetch_all(db).await
+}
+
+pub async fn track_for_lyrics(
+    db: &SqlitePool,
+    libraries: &[String],
+    title: &str,
+    artist: &str,
+) -> sqlx::Result<Option<Track>> {
+    let mut q = QueryBuilder::new(format!("SELECT {TRACK_COLUMNS} {TRACKS_FROM} WHERE "));
+    in_libraries(&mut q, "t.library", libraries);
+    q.push(" AND t.title = ").push_bind(title.trim()).push(" COLLATE NOCASE");
+
+    let artist = artist.trim();
+    if !artist.is_empty() {
+        q.push(" AND (t.artist = ")
+            .push_bind(artist)
+            .push(" COLLATE NOCASE OR EXISTS (SELECT 1 FROM json_each(t.artists) WHERE value = ")
+            .push_bind(artist)
+            .push(" COLLATE NOCASE))");
+    }
+
+    q.push(" ORDER BY t.id LIMIT 1");
+    q.build_query_as().fetch_optional(db).await
 }
 
 pub async fn search_tracks(
@@ -589,15 +616,17 @@ pub async fn search_tracks(
     offset: i64,
     limit: i64,
 ) -> sqlx::Result<Vec<Track>> {
-    let w = words(query);
+    let query = search_text(query);
     let mut q = QueryBuilder::new(format!("SELECT {TRACK_COLUMNS} {TRACKS_FROM} WHERE "));
     in_libraries(&mut q, "t.library", libraries);
-    push_words(&mut q, "t.title || ' ' || t.artist || ' ' || t.album", &w);
+    push_words(&mut q, "t.title || ' ' || t.artist || ' ' || t.album", query);
 
-    if w.is_empty() {
+    if query.is_empty() {
         q.push(" ORDER BY t.id");
     } else {
-        q.push(" ORDER BY (lower(t.title) = ").push_bind(query.trim().to_lowercase()).push(") DESC, t.title");
+        q.push(" ORDER BY (t.title REGEXP ")
+            .push_bind(format!(r"(?i)\A{}\z", regex::escape(query)))
+            .push(") DESC, t.title, t.id");
     }
 
     q.push(" LIMIT ").push_bind(limit).push(" OFFSET ").push_bind(offset);
@@ -763,8 +792,12 @@ pub async fn set_star(db: &SqlitePool, user_id: i64, kind: Kind, target: &str, o
     Ok(())
 }
 
-pub async fn set_rating(db: &SqlitePool, user_id: i64, kind: Kind, target: &str, rating: i64) -> sqlx::Result<()> {
-    if (1..=5).contains(&rating) {
+pub async fn set_rating(db: &SqlitePool, user_id: i64, kind: Kind, target: &str, rating: i64) -> ApiResult<()> {
+    if !(0..=5).contains(&rating) {
+        return Err(ApiError::bad_request("rating must be between 0 and 5"));
+    }
+
+    if rating != 0 {
         sqlx::query(
             "INSERT INTO ratings (user_id, kind, target, rating) VALUES (?, ?, ?, ?)
              ON CONFLICT(user_id, kind, target) DO UPDATE SET rating = excluded.rating",
@@ -786,25 +819,23 @@ pub async fn set_rating(db: &SqlitePool, user_id: i64, kind: Kind, target: &str,
     Ok(())
 }
 
-pub async fn record_play(db: &SqlitePool, user_id: i64, path: &str, at: i64) -> sqlx::Result<()> {
-    let recent: Option<i64> =
-        sqlx::query_scalar("SELECT id FROM plays WHERE user_id = ? AND track_path = ? AND played_at BETWEEN ? AND ?")
-            .bind(user_id)
-            .bind(path)
-            .bind(at - 30)
-            .bind(at + 30)
-            .fetch_optional(db)
-            .await?;
-
-    if recent.is_none() {
-        sqlx::query("INSERT INTO plays (user_id, track_path, played_at) VALUES (?, ?, ?)")
-            .bind(user_id)
-            .bind(path)
-            .bind(at)
-            .execute(db)
-            .await?;
-    }
-
+pub async fn record_play(
+    db: &SqlitePool,
+    user_id: i64,
+    path: &str,
+    at: i64,
+    submission_key: Option<String>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO plays (user_id, track_path, played_at, submission_key) VALUES (?, ?, ?, ?)
+         ON CONFLICT(user_id, track_path, submission_key) WHERE submission_key IS NOT NULL DO NOTHING",
+    )
+    .bind(user_id)
+    .bind(path)
+    .bind(at)
+    .bind(submission_key)
+    .execute(db)
+    .await?;
     Ok(())
 }
 
@@ -865,13 +896,59 @@ pub async fn playlist_paths(db: &SqlitePool, id: i64) -> sqlx::Result<Vec<String
         .await
 }
 
-pub async fn set_playlist_paths(tx: &mut sqlx::SqliteConnection, id: i64, paths: &[String]) -> sqlx::Result<()> {
-    sqlx::query("DELETE FROM playlist_tracks WHERE playlist_id = ?").bind(id).execute(&mut *tx).await?;
+#[derive(sqlx::FromRow)]
+pub struct PlaylistTrack {
+    pub entry_id: i64,
+    #[sqlx(flatten)]
+    pub track: Track,
+}
 
+pub async fn playlist_tracks(db: &SqlitePool, id: i64, libraries: &[String]) -> sqlx::Result<Vec<PlaylistTrack>> {
+    let mut q = QueryBuilder::new(format!(
+        "SELECT pt.id AS entry_id, {TRACK_COLUMNS} {TRACKS_FROM}
+         JOIN playlist_tracks pt ON pt.track_path = t.path WHERE pt.playlist_id = "
+    ));
+    q.push_bind(id).push(" AND ");
+    in_libraries(&mut q, "t.library", libraries);
+    q.push(" ORDER BY pt.position").build_query_as().fetch_all(db).await
+}
+
+pub async fn remove_playlist_track(
+    db: &SqlitePool,
+    id: i64,
+    entry_id: i64,
+    owner: i64,
+    libraries: &[String],
+) -> sqlx::Result<bool> {
+    let mut tx = db.begin().await?;
+    let mut q = QueryBuilder::new("DELETE FROM playlist_tracks WHERE id = ");
+    q.push_bind(entry_id)
+        .push(" AND playlist_id = ")
+        .push_bind(id)
+        .push(" AND EXISTS (SELECT 1 FROM playlists WHERE id = playlist_tracks.playlist_id AND owner_id = ")
+        .push_bind(owner)
+        .push(") AND EXISTS (SELECT 1 FROM tracks t WHERE t.path = playlist_tracks.track_path AND ");
+    in_libraries(&mut q, "t.library", libraries);
+    let removed = q.push(")").build().execute(&mut *tx).await?.rows_affected() != 0;
+
+    if removed {
+        sqlx::query("UPDATE playlists SET updated_at = ? WHERE id = ?").bind(now()).bind(id).execute(&mut *tx).await?;
+    }
+
+    tx.commit().await?;
+    Ok(removed)
+}
+
+pub async fn append_playlist_paths(tx: &mut sqlx::SqliteConnection, id: i64, paths: &[String]) -> sqlx::Result<()> {
+    let start: i64 =
+        sqlx::query_scalar("SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks WHERE playlist_id = ?")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
     for (i, p) in paths.iter().enumerate() {
         sqlx::query("INSERT INTO playlist_tracks (playlist_id, position, track_path) VALUES (?, ?, ?)")
             .bind(id)
-            .bind(i as i64)
+            .bind(start + i as i64)
             .bind(p)
             .execute(&mut *tx)
             .await?;
@@ -879,6 +956,11 @@ pub async fn set_playlist_paths(tx: &mut sqlx::SqliteConnection, id: i64, paths:
 
     sqlx::query("UPDATE playlists SET updated_at = ? WHERE id = ?").bind(now()).bind(id).execute(&mut *tx).await?;
     Ok(())
+}
+
+pub async fn set_playlist_paths(tx: &mut sqlx::SqliteConnection, id: i64, paths: &[String]) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM playlist_tracks WHERE playlist_id = ?").bind(id).execute(&mut *tx).await?;
+    append_playlist_paths(tx, id, paths).await
 }
 
 pub async fn create_playlist(db: &SqlitePool, owner: i64, name: &str, paths: &[String]) -> sqlx::Result<i64> {
@@ -897,6 +979,90 @@ pub async fn create_playlist(db: &SqlitePool, owner: i64, name: &str, paths: &[S
     set_playlist_paths(&mut tx, id, paths).await?;
     tx.commit().await?;
     Ok(id)
+}
+
+#[cfg(test)]
+mod playlist_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn removing_playlist_track_keeps_unavailable_and_repeated_occurrences() {
+        let path = std::env::temp_dir().join(format!("cobia-playlist-{}.db", uuid::Uuid::new_v4()));
+        let db = crate::db::open(&path).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO users (id, handle, username, password_hash, created_at) VALUES (1, 'listener', 'Listener', '', 0);
+             INSERT INTO tracks (id, library, path, size, mtime, album_key, title, artist, album, duration, codec, suffix, added_at)
+             VALUES (1, 'm', 'a', 0, 0, 'album', 'A', 'Artist', 'Album', 1, 'mp3', 'mp3', 0),
+                    (3, 'm', 'c', 0, 0, 'album', 'C', 'Artist', 'Album', 1, 'mp3', 'mp3', 0);",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        let libraries = ["m".to_owned()];
+        let id = create_playlist(&db, 1, "Mix", &["a".into(), "b".into(), "c".into()]).await.unwrap();
+        let visible = playlist_tracks(&db, id, &libraries).await.unwrap();
+        assert_eq!(visible.iter().map(|entry| entry.track.id).collect::<Vec<_>>(), [1, 3]);
+        assert!(!remove_playlist_track(&db, id, visible[0].entry_id, 2, &libraries).await.unwrap());
+        assert!(!remove_playlist_track(&db, id, visible[0].entry_id, 1, &[]).await.unwrap());
+        assert!(remove_playlist_track(&db, id, visible[0].entry_id, 1, &libraries).await.unwrap());
+        assert_eq!(playlist_paths(&db, id).await.unwrap(), ["b", "c"]);
+        sqlx::query(
+            "INSERT INTO tracks (id, library, path, size, mtime, album_key, title, artist, album, duration, codec, suffix, added_at)
+             VALUES (2, 'm', 'b', 0, 0, 'album', 'B', 'Artist', 'Album', 1, 'mp3', 'mp3', 0)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        let restored = playlist_tracks(&db, id, &libraries).await.unwrap();
+        assert_eq!(restored.iter().map(|entry| entry.track.id).collect::<Vec<_>>(), [2, 3]);
+
+        let id = create_playlist(&db, 1, "Repeats", &["a".into(), "b".into(), "a".into()]).await.unwrap();
+        let visible = playlist_tracks(&db, id, &libraries).await.unwrap();
+        assert!(remove_playlist_track(&db, id, visible[2].entry_id, 1, &libraries).await.unwrap());
+        assert!(!remove_playlist_track(&db, id, visible[2].entry_id, 1, &libraries).await.unwrap());
+        assert_eq!(playlist_paths(&db, id).await.unwrap(), ["a", "b"]);
+        let mut tx = db.begin().await.unwrap();
+        set_playlist_paths(&mut tx, id, &["a".into(), "b".into(), "a".into()]).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(!remove_playlist_track(&db, id, visible[2].entry_id, 1, &libraries).await.unwrap());
+        assert_eq!(playlist_paths(&db, id).await.unwrap(), ["a", "b", "a"]);
+        db.close().await;
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn concurrent_playlist_appends_keep_both_songs_and_the_comment() {
+        let path = std::env::temp_dir().join(format!("playlist-{}.db", uuid::Uuid::new_v4()));
+        let db =
+            SqlitePool::connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&path).create_if_missing(true))
+                .await
+                .unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::query("INSERT INTO users (id, handle, username, password_hash, created_at) VALUES (1, 'a', 'a', '', 0)")
+            .execute(&db)
+            .await
+            .unwrap();
+        let id = create_playlist(&db, 1, "songs", &["first".into()]).await.unwrap();
+        let barrier = tokio::sync::Barrier::new(3);
+        let append = async |song: &'static str| {
+            barrier.wait().await;
+            let mut tx = db.begin_with("BEGIN IMMEDIATE").await.unwrap();
+            append_playlist_paths(&mut tx, id, &[song.into()]).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        let comment = async {
+            barrier.wait().await;
+            sqlx::query("UPDATE playlists SET comment = 'edited' WHERE id = ?").bind(id).execute(&db).await.unwrap();
+        };
+        tokio::join!(append("a"), append("b"), comment);
+        let mut paths = playlist_paths(&db, id).await.unwrap();
+        assert_eq!(paths[0], "first");
+        paths[1..].sort();
+        assert_eq!(paths, ["first", "a", "b"]);
+        assert_eq!(playlist(&db, 1, id).await.unwrap().unwrap().comment.as_deref(), Some("edited"));
+        db.close().await;
+        std::fs::remove_file(path).unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -983,5 +1149,142 @@ mod literal_search_tests {
 
         db.close().await;
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn music_pages_break_sort_ties_by_id() {
+        let path = std::env::temp_dir().join(format!("cobia-music-pages-{}.db", uuid::Uuid::new_v4()));
+        let db = crate::db::open(&path).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO albums (id, library, key, title, sort_title, artist, year, dir, added_at)
+             VALUES (9, 'm', '1', 'Record', 'record', 'Artist', 2000, '/', 0),
+                    (2, 'm', '2', 'Record', 'record', 'Artist', 2000, '/', 0);
+             INSERT INTO tracks (id, library, album_id, path, size, mtime, album_key, title, artist, album, duration, codec, suffix, added_at)
+             VALUES (9, 'm', 9, '1', 0, 0, '1', 'Song', 'Artist', 'Record', 1, 'mp3', 'mp3', 0),
+                    (2, 'm', 2, '2', 0, 0, '2', 'Song', 'Artist', 'Record', 1, 'mp3', 'mp3', 0);
+             INSERT INTO users (id, handle, username, password_hash, created_at)
+             VALUES (1, 'listener', 'listener', '', 0);
+             INSERT INTO plays (user_id, track_path, played_at) VALUES (1, '1', 100), (1, '2', 100);",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+
+        let libs = ["m".to_owned()];
+        for (offset, id) in [(0, 2), (1, 9)] {
+            let tracks = search_tracks(&db, &libs, "Song", offset, 1).await.unwrap();
+            assert_eq!(tracks[0].id, id);
+            for order in [AlbumOrder::Artist, AlbumOrder::Year, AlbumOrder::Recent] {
+                let page = albums(&db, &libs, 1, order, &AlbumFilter::default(), offset, 1).await.unwrap();
+                assert_eq!(page[0].id, id);
+            }
+        }
+
+        db.close().await;
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn lyric_lookup_ignores_artist_mentions_in_album_titles() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::query(
+            r#"INSERT INTO tracks (library, path, size, mtime, album_key, title, artist, artists, album, duration, codec, suffix, added_at)
+               VALUES ('Music', 'cover', 1, 0, '', 'Home', 'Other', '[]', 'A Tribute to Band', 1, 'mp3', 'mp3', 0),
+                      ('Hidden', 'private', 1, 0, '', 'Home', 'Band', '[]', '', 1, 'mp3', 'mp3', 0),
+                      ('Music', 'original', 1, 0, '', 'Home', 'Band', '["Band", "Guest"]', '', 1, 'mp3', 'mp3', 0)"#,
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+
+        let libs = ["Music".to_string()];
+        for artist in [" band ", "Guest"] {
+            let track = track_for_lyrics(&db, &libs, " HOME ", artist).await.unwrap().unwrap();
+            assert_eq!(track.path, "original");
+        }
+        assert!(track_for_lyrics(&db, &libs, "Home", "Tribute").await.unwrap().is_none());
+        assert_eq!(track_for_lyrics(&db, &libs, "Home", "").await.unwrap().unwrap().path, "cover");
+    }
+
+    #[tokio::test]
+    async fn search_matches_unicode_case_and_ranks_exact_titles_first() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(sqlx::sqlite::SqliteConnectOptions::new().in_memory(true).with_regexp())
+            .await
+            .unwrap();
+        sqlx::raw_sql(include_str!("../../migrations/0011_music.sql")).execute(&db).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO artists (library, key, name, sort_name, added_at) VALUES ('m', 'édith', 'Édith', 'édith', 0);
+             INSERT INTO albums (library, key, title, sort_title, artist, dir, added_at)
+             VALUES ('m', 'a', 'Álom', 'álom', 'Édith', '/', 0);
+             INSERT INTO tracks (library, path, size, mtime, album_key, title, artist, album, duration, codec, suffix, added_at)
+             VALUES ('m', '1', 0, 0, 'a', 'A prelude', 'Édith', 'Álom', 1, 'mp3', 'mp3', 0),
+                    ('m', '2', 0, 0, 'a', 'Álom', 'Édith', 'Álom', 1, 'mp3', 'mp3', 0);",
+        ).execute(&db).await.unwrap();
+
+        let libs = ["m".to_owned()];
+        for query in ["Édith", "éDITH"] {
+            let artists = search_artists(&db, &libs, query, 0, 10).await.unwrap();
+            assert_eq!(artists.len(), 1);
+            assert_eq!(artists[0].name, "Édith");
+        }
+        let albums = search_albums(&db, &libs, "éDITH álOM", 0, 10).await.unwrap();
+        assert_eq!(albums[0].title, "Álom");
+        let tracks = search_tracks(&db, &libs, "álOM", 0, 1).await.unwrap();
+        assert_eq!(tracks[0].title, "Álom");
+        assert!(search_tracks(&db, &libs, "Ál.m", 0, 10).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn records_short_track_replays_and_deduplicates_only_identified_submissions() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::query("INSERT INTO users (id, handle, username, password_hash, created_at) VALUES (1, 'u', 'u', '', 0)")
+            .execute(&db)
+            .await
+            .unwrap();
+
+        let track = "/short.flac";
+        let (first, retry) = tokio::join!(
+            record_play(&db, 1, track, 100, Some("subsonic:100000".into())),
+            record_play(&db, 1, track, 100, Some("subsonic:100000".into())),
+        );
+        first.unwrap();
+        retry.unwrap();
+        record_play(&db, 1, track, 110, Some("subsonic:110000".into())).await.unwrap();
+        record_play(&db, 1, track, 110, Some("subsonic:110500".into())).await.unwrap();
+        record_play(&db, 1, track, 120, None).await.unwrap();
+        record_play(&db, 1, track, 120, None).await.unwrap();
+
+        let history: Vec<i64> =
+            sqlx::query_scalar("SELECT played_at FROM plays ORDER BY id").fetch_all(&db).await.unwrap();
+        assert_eq!(history, [100, 110, 110, 120, 120]);
+    }
+
+    #[tokio::test]
+    async fn only_zero_clears_a_rating() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE ratings (user_id INTEGER, kind TEXT, target TEXT, rating INTEGER, PRIMARY KEY (user_id, kind, target))")
+            .execute(&db)
+            .await
+            .unwrap();
+        let rating = || sqlx::query_scalar::<_, i64>("SELECT rating FROM ratings").fetch_optional(&db);
+        set_rating(&db, 1, Kind::Track, "track.mp3", 4).await.unwrap();
+        for invalid in [-1, 6] {
+            let error = set_rating(&db, 1, Kind::Track, "track.mp3", invalid).await.unwrap_err();
+            assert_eq!(error.status, axum::http::StatusCode::BAD_REQUEST);
+            assert_eq!(rating().await.unwrap(), Some(4));
+        }
+        set_rating(&db, 1, Kind::Track, "track.mp3", 5).await.unwrap();
+        assert_eq!(rating().await.unwrap(), Some(5));
+        set_rating(&db, 1, Kind::Track, "track.mp3", 0).await.unwrap();
+        assert_eq!(rating().await.unwrap(), None);
     }
 }

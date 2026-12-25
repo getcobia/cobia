@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { QueryClientProvider, useQueryClient } from '@tanstack/react-query'
-import { HeadContent, Outlet, Scripts, createRootRoute, useRouterState } from '@tanstack/react-router'
+import { type InfiniteData, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
+import { HeadContent, Outlet, Scripts, createRootRoute, useRouter, useRouterState } from '@tanstack/react-router'
 import { type ReactNode, useEffect } from 'react'
 import { Feedback } from '../components/feedback'
-import { Login } from '../components/Login'
+import { Login, LoginError } from '../components/Login'
 import { Scrollbars } from '../components/Scrollbars'
 import { BACKDROP_WIDTH, POSTER_WIDTH, STILL_WIDTH, sizedImage } from '../components/Img'
 import { Shell } from '../components/Shell'
@@ -120,6 +120,7 @@ const EventsSubscription = graphql(`
 /** Keeps the UI in sync with the server: scans, metadata, config edits. */
 function useLiveUpdates(enabled: boolean) {
   const qc = useQueryClient()
+  const router = useRouter()
   useEffect(() => {
     if (!enabled) return
     const invalidate = (...keys: unknown[][]) => keys.forEach((queryKey) => void qc.invalidateQueries({ queryKey }))
@@ -202,7 +203,7 @@ function useLiveUpdates(enabled: boolean) {
             invalidate(['series'], ['wanted'], ['calendar'])
             break
           case 'NotificationReceived':
-            receive(qc, e.notification)
+            receive(qc, e.notification, (href) => router.navigate({ href }))
             break
           case 'ClipChanged': {
             // Progress ticks in several times a second: patch it in place rather than refetch.
@@ -213,9 +214,20 @@ function useLiveUpdates(enabled: boolean) {
               const tick = (c: Clip) => (has(c) ? { ...c, progress: e.progress } : c)
               let found = false
               qc.setQueryData<Clip | null>(['clip', e.clipId], (c) => (has(c) ? ((found = true), tick(c!)) : undefined))
-              qc.setQueriesData<ClipList>({ queryKey: ['clips'] }, (l) =>
-                l?.clips.some(has) ? ((found = true), { ...l, clips: l.clips.map(tick) }) : undefined,
-              )
+              const updateList = (list: ClipList) => {
+                if (!list.clips.some(has)) return list
+                found = true
+                return { ...list, clips: list.clips.map(tick) }
+              }
+              qc.setQueriesData<ClipList | InfiniteData<ClipList>>({ queryKey: ['clips'] }, (list) => {
+                if (!list) return
+                if (!('pages' in list)) {
+                  const next = updateList(list)
+                  return next === list ? undefined : next
+                }
+                const pages = list.pages.map(updateList)
+                return pages.some((page, index) => page !== list.pages[index]) ? { ...list, pages } : undefined
+              })
               if (found) break
             }
             invalidate(['clips'], ['clip', e.clipId])
@@ -229,11 +241,11 @@ function useLiveUpdates(enabled: boolean) {
       onConnected,
       () => invalidate(['auth']),
     )
-  }, [enabled, qc])
+  }, [enabled, qc, router])
 }
 
 function Gate() {
-  const { data, isPending } = useStatus()
+  const { data, isPending, isError, isPaused, refetch } = useStatus()
   // Where we are, not where we're going: switching layouts before the new
   // page commits would remount the old one mid-navigation (under the view
   // transition's snapshot, and without whatever was named for it to morph).
@@ -252,7 +264,7 @@ function Gate() {
     else music.unsuspend()
   }, [video])
 
-  if (isPending) return null
+  if (isPending && !isPaused) return null
   // Rooms decide for themselves who gets in; public ones need no account. Invites and resets are for the signed out.
   if (path === '/invite' || path === '/reset' || path.startsWith('/together/') || path.startsWith('/listen/'))
     return (
@@ -261,6 +273,7 @@ function Gate() {
         <Feedback />
       </>
     )
+  if (!data && (isError || isPaused)) return <LoginError message="Couldn’t reach the server" retry={refetch} />
   if (!data?.viewer) return <Login setup={!!data?.server.setupRequired} />
   if (fullscreen)
     return (

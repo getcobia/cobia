@@ -1600,7 +1600,7 @@ export type RemoveProfileMutation = { removeProfile: { raw: string } };
 export type RenameSuggestionsQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type RenameSuggestionsQuery = { renameSuggestions: Array<{ id: number, library: string, managed: boolean, root: string | null, src: string, dst: string, reason: string, confidence: Confidence }> };
+export type RenameSuggestionsQuery = { renameSuggestions: Array<{ id: number, library: string, managed: boolean, root: string | null, src: string, dst: string, reason: string, confidence: Confidence, companions: Array<{ src: string, dst: string }> }> };
 
 export type FileHistoryQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -6176,6 +6176,10 @@ export const RenameSuggestionsDocument = new TypedDocumentString(`
     dst
     reason
     confidence
+    companions {
+      src
+      dst
+    }
   }
 }
     `) as unknown as TypedDocumentString<RenameSuggestionsQuery, RenameSuggestionsQueryVariables>;

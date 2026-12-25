@@ -30,13 +30,17 @@ impl Metrics {
     }
 
     pub fn position(&self, doc: &Document, y: f32, viewport: f32, anchor: f32) -> usize {
-        if y > 0.0 && y + viewport >= self.total - 4.0 {
+        if self.fits(viewport) || (y > 0.0 && y + viewport >= self.total - 4.0) {
             return doc.length;
         }
         let i = self.tops.partition_point(|top| *top <= y + anchor).saturating_sub(1);
         let fraction = (y + anchor - self.tops.get(i).copied().unwrap_or(0.0))
             / self.heights.get(i).copied().unwrap_or(1.0).max(1.0);
         doc.position_of(i, fraction)
+    }
+
+    pub fn fits(&self, viewport: f32) -> bool {
+        self.total > 0.0 && self.total <= viewport
     }
 }
 
@@ -430,7 +434,7 @@ impl Widget<Message, Theme, Renderer> for Article<'_> {
                             .hit_span(Point::new(local.x - row.x, local.y - row.y))
                             .and_then(|i| row.pieces.get(i));
                         if let Some(to) = piece.and_then(|p| p.to) {
-                            shell.publish(Message::Jump(doc.blocks.get(to).map_or(0, |b| b.at)));
+                            shell.publish(Message::Follow(to));
                         } else if let Some(href) = piece.and_then(|p| p.href.clone()) {
                             shell.publish(Message::Link(href));
                         } else if let Some(quote) = self

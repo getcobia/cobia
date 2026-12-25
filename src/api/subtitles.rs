@@ -131,6 +131,7 @@ impl SubtitleMutation {
         let req = DownloadRequest {
             video_path: target.path,
             file_id: input.file_id,
+            file_name: None,
             language: input.language,
             hearing_impaired: input.hearing_impaired,
             foreign_parts_only: input.foreign_parts_only,
@@ -173,8 +174,14 @@ mod tests {
             r#"{ searchSubtitles(videoId: 1) { fileId } }"#,
             r#"mutation { downloadSubtitle(input: { videoId: 1, fileId: 2, language: "en" }) { filename } }"#,
         ] {
-            let session =
-                Session { user: Some(bob.clone()), token: None, headers: HeaderMap::new(), ip: None, secure: false };
+            let session = Session {
+                user: Some(bob.clone()),
+                token: None,
+                headers: HeaderMap::new(),
+                ip: None,
+                secure: false,
+                passkey_origin: None,
+            };
             let response = schema.execute(Request::new(query).data(session)).await;
             assert_eq!(response.errors.len(), 1, "{query}");
             assert_eq!(response.errors[0].message, ApiError::forbidden().message, "{query}");

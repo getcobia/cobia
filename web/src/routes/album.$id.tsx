@@ -61,7 +61,7 @@ function kindOf(types: string[], compilation: boolean): string {
 
 function AlbumPage() {
   const id = Number(Route.useParams().id)
-  const { data: album, isPending } = useQuery({ queryKey: ['music', 'album', id], queryFn: async () => (await request(AlbumQuery, { id })).album })
+  const { data: album, isPending, isError, refetch } = useQuery({ queryKey: ['music', 'album', id], queryFn: async () => (await request(AlbumQuery, { id })).album })
   useTitle(album?.name)
   const tint = album?.coverTint ?? null
   const firstArtist = album?.artists[0]?.id
@@ -75,9 +75,17 @@ function AlbumPage() {
   const playing = usePlayer((s) => s.playing)
 
   if (isPending) return <TitleSkeleton />
+  if (!album && isError) return (
+    <Page>
+      <Empty title="Couldn't load this album">
+        <Button onClick={() => void refetch()}>Try again</Button>
+      </Empty>
+    </Page>
+  )
   if (!album) return <Page><Empty title="This album isn't here anymore" /></Page>
 
   const tracks = album.tracks
+  const source = `album:${id}`
   // The best of what it's in, since a few albums mix formats.
   const best = tracks.reduce((a, t) => ((t.bitDepth ?? 0) * 1e6 + (t.sampleRate ?? 0) > (a.bitDepth ?? 0) * 1e6 + (a.sampleRate ?? 0) ? t : a), tracks[0])
   const formats = new Set(tracks.map((t) => quality(t)))
@@ -119,11 +127,11 @@ function AlbumPage() {
               {album.genres.length > 0 && <span className="text-ink-3">{album.genres.slice(0, 3).join(', ')}</span>}
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-2">
-              <Button variant="primary" size="lg" onClick={() => (here ? music.toggle() : music.play(tracks))}>
+              <Button variant="primary" size="lg" onClick={() => (here ? music.toggle() : music.play(tracks, 0, false, source))}>
                 <Play className="size-4.5 fill-current" />
                 {here && playing ? 'Pause' : here ? 'Resume' : 'Play'}
               </Button>
-              <Button size="lg" onClick={() => music.play(tracks, 0, true)}>
+              <Button size="lg" onClick={() => music.play(tracks, 0, true, source)}>
                 <Shuffle className="size-4.5" /> Shuffle
               </Button>
               <Button size="lg" variant="plain" onClick={() => startListening(tracks)}>
@@ -136,7 +144,7 @@ function AlbumPage() {
         </div>
 
         <div className="mt-10">
-          <TrackList tracks={tracks} numbers discs discTitles={album.discTitles} />
+          <TrackList tracks={tracks} source={source} numbers discs discTitles={album.discTitles} />
         </div>
 
         <p className="mt-8 text-xs leading-relaxed text-ink-3">

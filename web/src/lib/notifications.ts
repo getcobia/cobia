@@ -104,15 +104,25 @@ export function onArrival(l: Listener) {
 }
 
 /** A notification from the server: refresh the inbox and deliver it to the pill and the OS when the tab is hidden. */
-export function receive(qc: QueryClient, n: Notice) {
+export function receive(qc: QueryClient, n: Notice, navigate?: (href: string) => Promise<void>) {
   const refreshed = refresh(qc)
   listeners.forEach((l) => l(n))
   if (n.priority && document.hidden && notifyEnabled()) {
     const os = new Notification(n.title, { body: n.body ?? undefined, icon: n.image ?? '/favicon.svg', tag: `cobia-${n.id}` })
-    os.onclick = () => {
+    os.onclick = async () => {
       window.focus()
-      void request(MarkRead, { ids: [n.id] })
-      if (n.link) location.href = n.link
+      try {
+        const { markNotificationsRead } = await request(MarkRead, { ids: [n.id] })
+        qc.setQueryData<Inbox>(KEY, markNotificationsRead)
+      } catch {
+        refresh(qc)
+      }
+      const link = n.link
+      if (!link?.startsWith('/') || link.startsWith('//') || link.includes('\\')) return
+      const url = new URL(link, window.location.origin)
+      if (url.origin === window.location.origin && !url.pathname.startsWith('//')) {
+        await navigate?.(url.pathname + url.search + url.hash)
+      }
     }
   }
   return refreshed

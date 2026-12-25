@@ -102,30 +102,47 @@ pub async fn create_playlist(state: &Arc<AppState>, call: &Call) -> Result<Reply
 
 pub async fn update_playlist(state: &Arc<AppState>, call: &Call) -> Result<Reply> {
     let id = playlist_id(call, "playlistId")?;
-    let p = own(state, call, id).await?;
-    let mut paths = catalog::playlist_paths(&state.db, id).await?;
-    let mut remove: Vec<usize> = call.params.all("songIndexToRemove").iter().filter_map(|i| i.parse().ok()).collect();
-    remove.sort_unstable_by(|a, b| b.cmp(a));
-    remove.dedup();
+    own(state, call, id).await?;
+    let remove = call
+        .params
+        .all("songIndexToRemove")
+        .iter()
+        .filter_map(|i| i.parse().ok())
+        .collect::<std::collections::HashSet<usize>>();
+    let added = track_paths(state, call, call.params.all("songIdToAdd")).await?;
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query(
+        "UPDATE playlists SET name = COALESCE(?, name), comment = COALESCE(?, comment),
+                 public = COALESCE(?, public), updated_at = ? WHERE id = ?",
+    )
+    .bind(call.params.get("name").map(str::trim).filter(|n| !n.is_empty()))
+    .bind(call.params.get("comment"))
+    .bind(call.params.flag("public"))
+    .bind(now())
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
 
-    for i in remove {
-        if i < paths.len() {
-            paths.remove(i);
-        }
-    }
-
-    paths.extend(track_paths(state, call, call.params.all("songIdToAdd")).await?);
-    let mut tx = state.db.begin().await?;
-
-    sqlx::query("UPDATE playlists SET name = ?, comment = ?, public = ? WHERE id = ?")
-        .bind(call.params.get("name").map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&p.name))
-        .bind(call.params.get("comment").map(str::to_string).or(p.comment))
-        .bind(call.params.flag("public").unwrap_or(p.public))
+    if !remove.is_empty() {
+        let libraries = crate::music::libraries(state, &call.user);
+        sqlx::query(
+            "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND position IN (
+                SELECT position FROM (
+                    SELECT p.position, ROW_NUMBER() OVER (ORDER BY p.position) - 1 AS idx
+                    FROM playlist_tracks p JOIN tracks t ON t.path = p.track_path
+                    WHERE p.playlist_id = ?1 AND t.library IN (SELECT value FROM json_each(?2))
+                ) WHERE idx IN (SELECT value FROM json_each(?3))
+            )",
+        )
         .bind(id)
+        .bind(sqlx::types::Json(libraries))
+        .bind(sqlx::types::Json(remove))
         .execute(&mut *tx)
         .await?;
-
-    catalog::set_playlist_paths(&mut tx, id, &paths).await?;
+    }
+    if !added.is_empty() {
+        catalog::append_playlist_paths(&mut tx, id, &added).await?;
+    }
     tx.commit().await?;
     state.events.send(Event::PlaylistsChanged);
     Ok(Reply::empty())
@@ -185,8 +202,10 @@ pub async fn scrobble(state: &Arc<AppState>, call: &Call) -> Result<Reply> {
         let t = visible_track(state, call, id).await?;
 
         if submission {
+            let time = times.get(i).and_then(|ms| ms.parse::<i64>().ok());
             let at = scrobble_time(&times, i).unwrap_or_else(now);
-            catalog::record_play(&state.db, call.user.id, &t.path, at).await?;
+            let submission_key = time.map(|ms| format!("subsonic:{ms}"));
+            catalog::record_play(&state.db, call.user.id, &t.path, at, submission_key).await?;
         } else {
             let playing = Playing {
                 track_id: t.id,
@@ -228,7 +247,7 @@ pub async fn report_playback(state: &Arc<AppState>, call: &Call) -> Result<Reply
             let enough = position >= (t.duration / 2.0).min(240.0);
 
             if enough && !p.flag("ignoreScrobble").unwrap_or(false) {
-                catalog::record_play(&state.db, call.user.id, &t.path, now() - position as i64).await?;
+                catalog::record_play(&state.db, call.user.id, &t.path, now() - position as i64, None).await?;
             }
         },
         other => return Err(Failure::new(10, format!("{other:?} isn't a playback state"))),
@@ -394,17 +413,18 @@ pub async fn scan_status(state: &Arc<AppState>, call: &Call) -> Result<Reply> {
             .await?;
     }
 
-    Ok(Reply::one("scanStatus", json!({ "scanning": false, "count": count })))
+    Ok(Reply::one("scanStatus", json!({ "scanning": state.scanner.scanning(&libs), "count": count })))
 }
 
 pub async fn start_scan(state: &Arc<AppState>, call: &Call) -> Result<Reply> {
     if !call.user.is_admin {
         return Err(Failure::forbidden());
     }
-    for l in crate::music::libraries(state, &call.user) {
-        state.scanner.request(&l);
+    let libs = crate::music::libraries(state, &call.user);
+    for l in &libs {
+        state.scanner.request(l);
     }
-    Ok(Reply::one("scanStatus", json!({ "scanning": true, "count": 0 })))
+    Ok(Reply::one("scanStatus", json!({ "scanning": state.scanner.scanning(&libs), "count": 0 })))
 }
 
 #[cfg(test)]

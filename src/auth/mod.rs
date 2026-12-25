@@ -8,6 +8,7 @@ pub mod throttle;
 
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use argon2::Argon2;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
@@ -18,11 +19,13 @@ use permissions::{Overrides, Permissions};
 use rand::RngCore;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use sqlx::SqlitePool;
 use url::Url;
 
 use crate::config::Network;
 use crate::db::now;
 use crate::error::{ApiError, ApiResult};
+use crate::events::Event;
 use crate::state::AppState;
 
 pub const COOKIE: &str = "cobia_session";
@@ -166,18 +169,20 @@ pub fn clear_cookie(secure: bool) -> String {
     format!("{COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{suffix}")
 }
 
+fn forwarded_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get_all(name)
+        .iter()
+        .next_back()
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.rsplit(',').next())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+}
+
 fn header_host(headers: &HeaderMap, trusted: bool) -> Option<String> {
     let raw = trusted
-        .then(|| {
-            headers
-                .get_all("x-forwarded-host")
-                .iter()
-                .next_back()
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.rsplit(',').next())
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-        })
+        .then(|| forwarded_header(headers, "x-forwarded-host"))
         .flatten()
         .or_else(|| headers.get(header::HOST).and_then(|v| v.to_str().ok()).map(str::trim).filter(|v| !v.is_empty()))?;
 
@@ -190,16 +195,7 @@ fn header_host(headers: &HeaderMap, trusted: bool) -> Option<String> {
 pub fn is_https(headers: &HeaderMap, peer: Option<IpAddr>, network: &Network, public_url: Option<&str>) -> bool {
     let trusted = peer.is_some_and(|ip| network.trusts_proxy(ip));
 
-    if trusted
-        && let Some(proto) = headers
-            .get_all("x-forwarded-proto")
-            .iter()
-            .next_back()
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.rsplit(',').next())
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-    {
+    if trusted && let Some(proto) = forwarded_header(headers, "x-forwarded-proto") {
         return proto.eq_ignore_ascii_case("https");
     }
 
@@ -236,8 +232,49 @@ pub fn token_from(headers: &HeaderMap) -> Option<String> {
 }
 
 pub async fn delete_session(state: &AppState, token: &str) -> ApiResult<()> {
-    sqlx::query("DELETE FROM sessions WHERE token_hash = ?").bind(token_hash(token)).execute(&state.db).await?;
+    let user_id: Option<i64> = sqlx::query_scalar("DELETE FROM sessions WHERE token_hash = ? RETURNING user_id")
+        .bind(token_hash(token))
+        .fetch_optional(&state.db)
+        .await?;
+
+    if let Some(user_id) = user_id {
+        state.events.send(Event::SessionsChanged { user_id });
+    }
+
     Ok(())
+}
+
+pub async fn prune_sessions(db: &SqlitePool) -> sqlx::Result<u64> {
+    let result = sqlx::query("DELETE FROM sessions WHERE last_seen <= ?")
+        .bind(now() - SESSION_DAYS * 24 * 3600)
+        .execute(db)
+        .await?;
+    Ok(result.rows_affected())
+}
+
+pub fn spawn(db: SqlitePool) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(24 * 3600));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+        loop {
+            interval.tick().await;
+
+            if let Err(e) = prune_sessions(&db).await {
+                tracing::warn!("can't prune expired sessions: {e}");
+            }
+        }
+    });
+}
+
+pub(crate) async fn session_active(db: &SqlitePool, token_hash: &str) -> ApiResult<bool> {
+    let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM sessions WHERE token_hash = ? AND last_seen > ?")
+        .bind(token_hash)
+        .bind(now() - SESSION_DAYS * 24 * 3600)
+        .fetch_optional(db)
+        .await?;
+
+    Ok(exists.is_some())
 }
 
 pub async fn user_from_token(state: &AppState, token: &str) -> ApiResult<Option<User>> {
@@ -378,5 +415,40 @@ mod tests {
         assert!(validate_credentials("alice", &over_limit).is_err());
         assert!(hash_password(over_limit.clone()).await.is_err());
         assert!(!verify_password(over_limit, NOBODY.into()).await);
+    }
+
+    #[tokio::test]
+    async fn prune_sessions_deletes_expired_and_keeps_active() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+
+        sqlx::raw_sql(
+            "CREATE TABLE sessions (
+                 token_hash TEXT PRIMARY KEY,
+                 user_id    INTEGER NOT NULL,
+                 created_at INTEGER NOT NULL,
+                 last_seen  INTEGER NOT NULL
+             );",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+
+        let cutoff = now() - SESSION_DAYS * 24 * 3600;
+        for (hash, last_seen) in [("expired", cutoff - 10), ("at-cutoff", cutoff), ("active", cutoff + 60)] {
+            sqlx::query("INSERT INTO sessions (token_hash, user_id, created_at, last_seen) VALUES (?, 1, ?, ?)")
+                .bind(hash)
+                .bind(last_seen)
+                .bind(last_seen)
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+
+        let removed = prune_sessions(&db).await.unwrap();
+        assert_eq!(removed, 2);
+
+        let remaining: Vec<String> =
+            sqlx::query_scalar("SELECT token_hash FROM sessions").fetch_all(&db).await.unwrap();
+        assert_eq!(remaining, ["active"]);
     }
 }

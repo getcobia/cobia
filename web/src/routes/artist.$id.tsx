@@ -36,15 +36,23 @@ const ArtistQuery = graphql(`
 
 function ArtistPage() {
   const id = Number(Route.useParams().id)
-  const { data: artist, isPending } = useQuery({ queryKey: ['music', 'artist', id], queryFn: async () => (await request(ArtistQuery, { id })).artist })
+  const { data: artist, isPending, isError, refetch } = useQuery({ queryKey: ['music', 'artist', id], queryFn: async () => (await request(ArtistQuery, { id })).artist })
   useTitle(artist?.name)
   const tint = artist?.coverTint ?? null
   const [all, setAll] = useState(false)
 
   if (isPending) return <TitleSkeleton />
+  if (!artist && isError) return (
+    <Page>
+      <Empty title="Couldn't load this artist">
+        <Button onClick={() => void refetch()}>Try again</Button>
+      </Empty>
+    </Page>
+  )
   if (!artist) return <Page><Empty title="This artist isn't here anymore" /></Page>
 
   const top = artist.topTracks
+  const source = `artist:${id}`
   const isSingle = (types: string[]) => types.some((t) => ['single', 'ep'].includes(t.toLowerCase()))
   const albums = artist.albums.filter((a) => !isSingle(a.releaseTypes))
   const singles = artist.albums.filter((a) => isSingle(a.releaseTypes))
@@ -63,10 +71,10 @@ function ArtistPage() {
             {artist.albumCount} album{artist.albumCount === 1 ? '' : 's'} · {artist.trackCount} song{artist.trackCount === 1 ? '' : 's'}
           </p>
           <div className="mt-6 flex items-center gap-2">
-            <Button variant="primary" size="lg" disabled={!top.length} onClick={() => music.play(top)}>
+            <Button variant="primary" size="lg" disabled={!top.length} onClick={() => music.play(top, 0, false, source)}>
               <Play className="size-4.5 fill-current" /> Play
             </Button>
-            <Button size="lg" disabled={!top.length} onClick={() => music.play(top, 0, true)}>
+            <Button size="lg" disabled={!top.length} onClick={() => music.play(top, 0, true, source)}>
               <Shuffle className="size-4.5" /> Shuffle
             </Button>
             <StarButton kind="ARTIST" id={artist.id} starred={artist.starred} />
@@ -85,7 +93,7 @@ function ArtistPage() {
                 )
               }
             >
-              <TrackList tracks={top.slice(0, all ? 20 : 5)} showAlbum />
+              <TrackList tracks={top.slice(0, all ? 20 : 5)} source={source} showAlbum />
             </Section>
           </div>
         )}

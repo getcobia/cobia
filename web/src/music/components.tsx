@@ -2,8 +2,8 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { Disc3, Ellipsis, ListEnd, ListPlus, ListStart, Music2, Pause, Play, Plus, Star, User, X } from 'lucide-react'
-import { type CSSProperties, type ReactNode, useState } from 'react'
+import { Disc3, Ellipsis, ListEnd, ListPlus, ListStart, Music2, Pause, Play, Plus, RotateCw, Star, User, X } from 'lucide-react'
+import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { morphFrom } from '../components/Poster'
 import { Squircle } from '../components/Squircle'
 import { toast, toastError } from '../components/feedback'
@@ -13,14 +13,15 @@ import { graphql } from '../gql'
 import { request } from '../lib/api'
 import { useTilt } from '../lib/tilt'
 import { AlbumTracks, type AlbumCard, type ArtistCard, type MusicTrack, Star as StarMutation, cover, duration, hiRes, quality } from './api'
-import { current, music, usePlayer } from './player'
+import { current, music, type Entry, usePlayer } from './player'
 import { Link } from '../components/Link'
 
 /** Artwork, or a quiet note when there's none. */
 export function Cover({ src, size, className = '', round = false, morph }: { src: string | null | undefined; size: number; className?: string; round?: boolean; morph?: boolean }) {
-  const [broken, setBroken] = useState(false)
-  const inner = src && !broken ? (
-    <Img src={cover(src, size)} loading="lazy" decoding="async" onError={() => setBroken(true)} className="size-full object-cover" />
+  const url = cover(src, size)
+  const [failedUrl, setFailedUrl] = useState<string>()
+  const inner = url && url !== failedUrl ? (
+    <Img key={url} src={url} loading="lazy" decoding="async" onError={() => setFailedUrl(url)} className="size-full object-cover" />
   ) : (
     <div className="grid size-full place-items-center bg-gradient-to-br from-panel to-float text-ink-3">
       <Music2 style={{ width: size / 4, height: size / 4 }} />
@@ -116,24 +117,23 @@ export function QualityBadge({ track }: { track: Pick<MusicTrack, 'codec' | 'los
 
 export function StarButton({ kind, id, starred, className = '' }: { kind: 'TRACK' | 'ALBUM' | 'ARTIST'; id: number; starred: boolean; className?: string }) {
   const qc = useQueryClient()
-  const [on, setOn] = useState(starred)
-  const [seen, setSeen] = useState(starred)
-  if (seen !== starred) {
-    setSeen(starred)
-    setOn(starred)
-  }
+  const key = `${kind}:${id}`
+  const [state, setState] = useState({ key, starred, on: starred })
+  if (state.key !== key || state.starred !== starred) setState({ key, starred, on: starred })
+  const { on } = state
   return (
     <button
       aria-label={on ? 'Unstar' : 'Star'}
       aria-pressed={on}
       onClick={async (e) => {
         e.stopPropagation()
-        setOn(!on)
+        const optimistic = { ...state, on: !on }
+        setState(optimistic)
         try {
-          await request(StarMutation, { kind, id, starred: !on })
+          await request(StarMutation, { kind, id, starred: optimistic.on })
           void qc.invalidateQueries({ queryKey: ['music'] })
         } catch (err) {
-          setOn(on)
+          setState((current) => current === optimistic ? state : current)
           toastError(err)
         }
       }}
@@ -174,21 +174,42 @@ const CreatePlaylist = graphql(`
 
 export function NewPlaylist({ tracks, onClose }: { tracks: number[]; onClose: () => void }) {
   const [name, setName] = useState('')
+  const [pending, setPending] = useState(false)
+  const submitting = useRef(false)
+  const active = useRef(false)
   const qc = useQueryClient()
   const navigate = useNavigate()
+  useLayoutEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+    }
+  }, [])
+  const close = () => {
+    active.current = false
+    onClose()
+  }
   const create = async () => {
+    if (!active.current || submitting.current || !name.trim()) return
+    submitting.current = true
+    setPending(true)
     try {
       const { createPlaylist: p } = await request(CreatePlaylist, { name, tracks })
       void qc.invalidateQueries({ queryKey: ['music'] })
-      onClose()
+      if (active.current) {
+        close()
+        if (!tracks.length) void navigate({ to: '/playlist/$id', params: { id: String(p.id) } })
+      }
       if (tracks.length) toast({ title: `Made “${p.name}”`, tone: 'ok' })
-      else void navigate({ to: '/playlist/$id', params: { id: String(p.id) } })
     } catch (e) {
       toastError(e)
+    } finally {
+      submitting.current = false
+      if (active.current) setPending(false)
     }
   }
   return (
-    <Dialog onClose={onClose} width="max-w-sm">
+    <Dialog onClose={close} width="max-w-sm">
       <p className="text-[15px] font-medium">New playlist</p>
       <form
         className="mt-4 flex gap-2"
@@ -198,7 +219,7 @@ export function NewPlaylist({ tracks, onClose }: { tracks: number[]; onClose: ()
         }}
       >
         <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" className="flex-1" />
-        <Button variant="primary" disabled={!name.trim()}>
+        <Button variant="primary" disabled={pending || !name.trim()}>
           Create
         </Button>
       </form>
@@ -211,7 +232,12 @@ export function TrackMenu({ tracks, trigger, album = true }: { tracks: MusicTrac
   const [making, setMaking] = useState(false)
   const [lists, setLists] = useState(false)
   const qc = useQueryClient()
-  const { data } = useQuery({ queryKey: ['music', 'playlist-names'], queryFn: () => request(PlaylistsQuery), enabled: lists })
+  const { data, isPending, isError, isFetching, refetch } = useQuery({
+    queryKey: ['music', 'playlist-names'],
+    queryFn: () => request(PlaylistsQuery),
+    enabled: lists,
+  })
+  const playlists = data?.playlists.filter((p) => p.mine) ?? []
   const one = tracks.length === 1 ? tracks[0] : null
   const add = async (id: number, name: string) => {
     try {
@@ -248,13 +274,21 @@ export function TrackMenu({ tracks, trigger, album = true }: { tracks: MusicTrac
                 <button className={row} onClick={() => (close(), setMaking(true))}>
                   <Plus /> New playlist…
                 </button>
-                {data?.playlists
-                  .filter((p) => p.mine)
-                  .map((p) => (
-                    <button key={p.id} className={row} onClick={() => (close(), void add(p.id, p.name))}>
-                      <ListPlus /> <span className="truncate">{p.name}</span>
+                {isPending && <p role="status" className="px-2.5 py-1.5 text-[13px] text-ink-3">Loading playlists…</p>}
+                {isError && (
+                  <>
+                    <p role="alert" className="px-2.5 py-1.5 text-[13px] text-ink-2">Couldn’t load playlists</p>
+                    <button className={`${row} disabled:opacity-40`} disabled={isFetching} onClick={() => void refetch()}>
+                      <RotateCw /> Retry
                     </button>
-                  ))}
+                  </>
+                )}
+                {data && !isError && !playlists.length && <p role="status" className="px-2.5 py-1.5 text-[13px] text-ink-3">No playlists you can add to</p>}
+                {playlists.map((p) => (
+                  <button key={p.id} className={row} onClick={() => (close(), void add(p.id, p.name))}>
+                    <ListPlus /> <span className="truncate">{p.name}</span>
+                  </button>
+                ))}
               </div>
             ) : (
               <>
@@ -313,12 +347,21 @@ export function Artists({ track, className = '' }: { track: Pick<MusicTrack, 'ar
   )
 }
 
+export function activeTrackIndex(tracks: MusicTrack[], source: string, entry: Entry | null): number {
+  if (!entry) return -1
+  const { track, source: origin } = entry
+  if (origin) return origin.list === source && tracks[origin.index]?.id === track.id ? origin.index : -1
+  const match = tracks.findIndex((t) => t.id === track.id)
+  return match === tracks.findLastIndex((t) => t.id === track.id) ? match : -1
+}
+
 /**
  * Tracks, one per row. Clicking one plays the list from there; `numbers`
  * shows track numbers (albums) instead of covers (everything else).
  */
-export function TrackList({ tracks, numbers = false, showAlbum = false, discs = false, discTitles = [], onRemove }: {
+export function TrackList({ tracks, source, numbers = false, showAlbum = false, discs = false, discTitles = [], onRemove }: {
   tracks: MusicTrack[]
+  source: string
   numbers?: boolean
   showAlbum?: boolean
   discs?: boolean
@@ -326,7 +369,7 @@ export function TrackList({ tracks, numbers = false, showAlbum = false, discs = 
   /** Takes the track at that place out of the list (a playlist of yours). */
   onRemove?: (index: number) => void
 }) {
-  const now = usePlayer((s) => current(s)?.track.id ?? null)
+  const now = usePlayer((s) => activeTrackIndex(tracks, source, current(s)))
   const paused = usePlayer((s) => !s.playing)
   const multiDisc = discs && new Set(tracks.map((t) => t.disc ?? 1)).size > 1
   return (
@@ -334,8 +377,8 @@ export function TrackList({ tracks, numbers = false, showAlbum = false, discs = 
       {tracks.map((t, i) => {
         const disc = t.disc ?? 1
         const header = multiDisc && (i === 0 || (tracks[i - 1].disc ?? 1) !== disc)
-        const here = now === t.id
-        const toggle = () => (here ? music.toggle() : music.play(tracks, i))
+        const here = now === i
+        const toggle = () => (here ? music.toggle() : music.play(tracks, i, false, source))
         return (
           <div key={`${t.id}-${i}`}>
             {header && (
@@ -380,12 +423,14 @@ export function TrackList({ tracks, numbers = false, showAlbum = false, discs = 
                 <span className={`block truncate text-sm ${here ? 'font-medium' : ''}`}>{t.title}</span>
                 <span className="block truncate text-xs text-ink-3">
                   <Artists track={t} />
-                  {showAlbum && (
+                  {showAlbum && t.album && (
                     <>
                       {' · '}
-                      <Link to="/album/$id" params={{ id: String(t.albumId) }} onClick={(e) => e.stopPropagation()} className="hover:text-ink hover:underline">
-                        {t.album}
-                      </Link>
+                      {t.albumId == null ? t.album : (
+                        <Link to="/album/$id" params={{ id: String(t.albumId) }} onClick={(e) => e.stopPropagation()} className="hover:text-ink hover:underline">
+                          {t.album}
+                        </Link>
+                      )}
                     </>
                   )}
                 </span>

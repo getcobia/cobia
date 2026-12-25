@@ -25,7 +25,7 @@ import {
   Settings,
   Tv,
 } from 'lucide-react'
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { shortcut } from '@cobia/shared/format'
 import { graphql } from '../gql'
@@ -41,13 +41,13 @@ import { Logo } from './Logo'
 import { NotificationsMenu, PriorityPill, setInboxOpen } from './Notifications'
 import { Squircle } from './Squircle'
 import { Ticker } from './Ticker'
-import { MusicPill } from '../music/Pill'
+import { MusicPill, useView } from '../music/Pill'
 import { useFocus } from '../books/focus'
 import { albumTracks } from '../music/components'
 import { music, usePlayer } from '../music/player'
 import type { MusicTrack } from '../music/api'
 import { setIconProgress } from '../lib/logo'
-import { Dialog, Panel, Popover } from './ui'
+import { Button, Dialog, Panel, Popover } from './ui'
 import { Link } from './Link'
 
 function NavLink({ to, params, icon, children, count }: {
@@ -281,7 +281,9 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
   const navigate = useNavigate()
   const transfers = useTransfers(user.permissions.downloads)
   const wide = useWide()
+  const features = useFeatures()
   const clipsOn = useClipsOn()
+  const nowPlaying = useView().open === 'full'
   // Room at the bottom for the music player, so it never covers the end of a page.
   const focus = useFocus()
   const pill = usePlayer((p) => p.queue.length > 0 && !p.dismissed && !p.suspended) && !focus
@@ -295,16 +297,37 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
   }, [queryClient])
 
   useEffect(() => {
+    const can = user.permissions
+    const routes: Partial<Record<string, string>> = {
+      h: '/',
+      s: '/settings',
+      ...(clipsOn ? { x: '/clips' } : {}),
+      ...(features ? { c: '/calendar' } : {}),
+      ...(features && (can.request || can.manageShows || can.downloads) ? { a: '/discover' } : {}),
+      ...(features && can.downloads ? { d: '/downloads' } : {}),
+      ...(features && can.manageShows ? { w: '/wanted' } : {}),
+      ...(features && (can.request || can.manageRequests) ? { r: '/requests' } : {}),
+    }
     let leader = 0
     const onKey = (e: KeyboardEvent) => {
       const typing =
-        e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setSearching((s) => !s)
         return
       }
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return
+      if (searching || more || nowPlaying || document.querySelector('[role="dialog"]')) {
+        if (shortcuts && e.key === '?') {
+          e.preventDefault()
+          setShortcuts(false)
+        }
+        return
+      }
       if (e.key === '/') {
         e.preventDefault()
         setSearching(true)
@@ -318,7 +341,7 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
         leader = Date.now()
       } else if (Date.now() - leader < 1200) {
         leader = 0
-        const to = { h: '/', c: '/calendar', d: '/downloads', w: '/wanted', s: '/settings', a: '/discover', r: '/requests', x: '/clips' }[e.key]
+        const to = routes[e.key]
         if (to) {
           e.preventDefault()
           void navigate({ to })
@@ -327,7 +350,7 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [navigate])
+  }, [navigate, features, clipsOn, user.permissions, searching, shortcuts, more, nowPlaying])
 
   return (
     <div className="flex min-h-dvh">
@@ -637,12 +660,20 @@ function MoreSheet({
     document.body,
   )
 }
+let trackSelection = 0
+
 /** Plays a song from the search with the rest of its album after it. */
 async function playTrack(t: MusicTrack) {
-  if (t.albumId == null) return music.play([t])
-  const tracks = await albumTracks(t.albumId)
+  const selection = ++trackSelection
+  const tracks = t.albumId == null ? [] : await albumTracks(t.albumId).catch(() => [])
+  if (selection !== trackSelection) return
   const i = tracks.findIndex((x) => x.id === t.id)
-  return i < 0 ? music.play([t]) : music.play(tracks, i)
+  try {
+    if (i < 0) await music.play([t])
+    else await music.play(tracks, i)
+  } catch (e) {
+    if (selection === trackSelection) toastError(e)
+  }
 }
 
 type Command = {
@@ -668,26 +699,37 @@ function CommandPalette({ user, onClose, onShortcuts }: { user: User; onClose: (
   const can = user.permissions
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const first = useRef(pathname)
+  const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  const listboxId = useId()
+  const [opener] = useState(() => (typeof document === 'undefined' ? null : document.activeElement))
   const { data: libraries } = useQuery(librariesQuery)
+  const term = q.trim()
 
   useEffect(() => {
-    const t = setTimeout(() => setDebounced(q), 120)
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
+    }
+  }, [opener])
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(term), 120)
     return () => clearTimeout(t)
-  }, [q])
+  }, [term])
   useEffect(() => {
     if (pathname !== first.current) onClose()
   }, [pathname, onClose])
 
-  const { data } = useQuery({
+  const searchCurrent = !!term && term === debounced
+  const search = useQuery({
     queryKey: ['search', debounced],
     queryFn: async () => {
       const r = await request(SearchQuery, { query: debounced })
       return { ...r.search, music: r.musicSearch }
     },
-    enabled: debounced.trim().length > 0,
-    placeholderData: (prev) => prev,
+    enabled: searchCurrent,
   })
+  const data = searchCurrent ? search.data : undefined
   const [stored] = useState(recents)
   const ids = stored.map((r) => r.id)
   const { data: recent } = useQuery({
@@ -723,7 +765,7 @@ function CommandPalette({ user, onClose, onShortcuts }: { user: User; onClose: (
         group: 'Go to',
         title: l.name,
         meta: 'Library',
-        icon: l.showCount >= l.movieCount ? <Tv /> : <Film />,
+        icon: libraryIcon(l),
         go: go('/library/$name', { name: l.name }),
       })),
       { key: 'p/settings', group: 'Go to', title: 'Settings', icon: <Settings />, go: go('/settings'), meta: 'G S' },
@@ -755,7 +797,7 @@ function CommandPalette({ user, onClose, onShortcuts }: { user: User; onClose: (
     return { pages, actions }
   }, [features, clipsOn, can, libraries, navigate, onClose, onShortcuts, qc])
 
-  const needle = q.trim().toLowerCase()
+  const needle = term.toLowerCase()
   const matches = (c: Command) => c.title.toLowerCase().includes(needle)
   const results: Command[] = needle
     ? [
@@ -812,10 +854,13 @@ function CommandPalette({ user, onClose, onShortcuts }: { user: User; onClose: (
               {
                 key: 'discover',
                 group: 'Elsewhere',
-                title: `${can.manageShows || can.downloads ? 'Add' : 'Request'} “${q.trim()}”`,
+                title: `${can.manageShows || can.downloads ? 'Add' : 'Request'} “${term}”`,
                 meta: 'Search RSS & Torznab sources',
                 icon: <Plus />,
-                go: () => void navigate({ to: '/discover', search: { q: q.trim() } }),
+                go: () => {
+                  onClose()
+                  void navigate({ to: '/discover', search: { q: term } })
+                },
               },
             ]
           : []),
@@ -834,46 +879,91 @@ function CommandPalette({ user, onClose, onShortcuts }: { user: User; onClose: (
         ...commands.actions,
       ]
 
-  useEffect(() => setIndex(0), [debounced])
+  const lastIndex = Math.max(0, results.length - 1)
+  const selectedIndex = Math.min(index, lastIndex)
+  const selected = results[selectedIndex]
+  if (index !== selectedIndex) setIndex(selectedIndex)
   useEffect(() => {
-    list.current?.querySelector(`[data-index="${index}"]`)?.scrollIntoView({ block: 'nearest' })
-  }, [index])
+    list.current?.querySelector(`[data-index="${selectedIndex}"]`)?.scrollIntoView({ block: 'nearest' })
+  }, [selectedIndex, selected?.key])
+
+  const activeOptionId = results[selectedIndex] ? `${listboxId}-${selectedIndex}` : undefined
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center bg-shade/50 px-4 pt-[12vh] animate-[fade_120ms_ease-out]"
       onPointerDown={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className="lift w-full max-w-xl animate-[pop_140ms_ease-out]">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command palette"
+        className="lift w-full max-w-xl animate-[pop_140ms_ease-out]"
+      >
         <Squircle radius={18} edge className="material bg-float">
           <div className="flex items-center gap-3 border-b border-line px-4">
             <Search className="size-4.5 text-ink-3" />
             <input
               autoFocus
+              ref={input}
+              role="combobox"
+              aria-expanded="true"
+              aria-autocomplete="list"
+              aria-controls={listboxId}
+              aria-activedescendant={activeOptionId}
               value={q}
-              onChange={(e) => setQ(e.target.value)}
+              onChange={(e) => {
+                setQ(e.target.value)
+                setIndex(0)
+              }}
               placeholder="Search, or jump anywhere"
               className="h-13 flex-1 bg-transparent text-[15px] outline-none placeholder:text-ink-3"
               onKeyDown={(e) => {
                 if (e.key === 'Escape') onClose()
-                else if (e.key === 'ArrowDown') (e.preventDefault(), setIndex((i) => Math.min(results.length - 1, i + 1)))
+                else if (e.key === 'ArrowDown') (e.preventDefault(), setIndex((i) => Math.min(lastIndex, i + 1)))
                 else if (e.key === 'ArrowUp') (e.preventDefault(), setIndex((i) => Math.max(0, i - 1)))
-                else if (e.key === 'Enter' && results[index]) results[index].go()
+                else if (e.key === 'Enter') selected?.go()
               }}
             />
             <kbd className="font-sans text-2xs text-ink-3">Esc</kbd>
           </div>
-          <div ref={list} className="max-h-[56vh] overflow-y-auto p-1.5">
-            {needle && results.length === 0 && data && (
-              <p className="px-3 py-6 text-center text-sm text-ink-3">Nothing called “{debounced}”.</p>
+          <div ref={list} id={listboxId} role="listbox" className="max-h-[56vh] overflow-y-auto p-1.5">
+            {searchCurrent && search.isError && !search.isFetching && (
+              <div className="flex items-center justify-between gap-3 px-3 py-2">
+                <p role="status" className="text-sm text-danger">Search failed. Try again.</p>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    input.current?.focus()
+                    void search.refetch()
+                  }}
+                >
+                  Retry
+                </Button>
+              </div>
+            )}
+            {term && results.length === 0 && (!searchCurrent || search.isPending) && (
+              <p role="status" className="px-3 py-6 text-center text-sm text-ink-3">Searching…</p>
+            )}
+            {searchCurrent && search.isSuccess && results.length === 0 && (
+              <p role="status" className="px-3 py-6 text-center text-sm text-ink-3">Nothing called “{term}”.</p>
             )}
             {results.map((r, i) => (
               <div key={r.key}>
                 {(i === 0 || results[i - 1].group !== r.group) && (
                   <p className="px-3 pt-2.5 pb-1 text-2xs font-medium tracking-wide text-ink-3 uppercase">{r.group}</p>
                 )}
-                <button data-index={i} className="block w-full text-left" onMouseMove={() => setIndex(i)} onClick={r.go}>
-                  <Squircle radius={10} className={`flex items-center gap-3 px-3 py-2 ${i === index ? 'bg-hover' : ''}`}>
+                <button
+                  type="button"
+                  id={`${listboxId}-${i}`}
+                  role="option"
+                  aria-selected={i === selectedIndex}
+                  data-index={i}
+                  className="block w-full text-left"
+                  onMouseMove={() => setIndex(i)}
+                  onClick={r.go}
+                >
+                  <Squircle radius={10} className={`flex items-center gap-3 px-3 py-2 ${i === selectedIndex ? 'bg-hover' : ''}`}>
                     {r.image !== undefined ? (
                       <Squircle radius={5} className={`${r.square ? 'aspect-square' : 'aspect-[2/3]'} w-6 shrink-0 bg-panel`}>
                         {r.image && <img src={r.image} alt="" loading="lazy" className="size-full object-cover" />}
@@ -883,7 +973,7 @@ function CommandPalette({ user, onClose, onShortcuts }: { user: User; onClose: (
                     )}
                     <span className="min-w-0 flex-1 truncate text-sm">{r.title}</span>
                     {r.meta && <span className="shrink-0 truncate text-xs text-ink-3">{r.meta}</span>}
-                    {i === index && <CornerDownLeft className="size-3.5 shrink-0 text-ink-3" />}
+                    {i === selectedIndex && <CornerDownLeft className="size-3.5 shrink-0 text-ink-3" />}
                   </Squircle>
                 </button>
               </div>

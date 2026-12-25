@@ -109,6 +109,10 @@ const RenameSuggestions = graphql(`
       dst
       reason
       confidence
+      companions {
+        src
+        dst
+      }
     }
   }
 `)
@@ -184,6 +188,9 @@ function describeSeeding(s: Seeding) {
 /** Pick a preset, or open up the rules behind them. */
 function SeedingEditor({ value, onChange }: { value: Seeding; onChange: (s: Seeding) => void }) {
   const [custom, setCustom] = useState(presetOf(value) === 'custom')
+  const [ratioText, setRatioText] = useState<string | null>(null)
+  const ratio = (text: string) => (text.trim() ? num(text) : null)
+  const ratioValue = value.ratio ?? null
   const current = custom ? 'custom' : presetOf(value)
   return (
     <View className="gap-3">
@@ -193,6 +200,7 @@ function SeedingEditor({ value, onChange }: { value: Seeding; onChange: (s: Seed
         onChange={(v) => {
           if (v === 'custom') return setCustom(true)
           setCustom(false)
+          setRatioText(null)
           onChange(presets.find((p) => p.value === v)!.rules)
         }}
         options={[...presets.map((p) => ({ value: p.value, label: p.label })), { value: 'custom', label: 'Custom' }]}
@@ -202,7 +210,16 @@ function SeedingEditor({ value, onChange }: { value: Seeding; onChange: (s: Seed
           <View className="flex-row gap-2">
             <View className="flex-1">
               <Field label="Up to ratio">
-                <Input value={value.ratio == null ? '' : String(value.ratio)} keyboardType="decimal-pad" placeholder="no limit" onChangeText={(v) => onChange({ ...value, ratio: v.trim() ? num(v) : null })} />
+                <Input
+                  value={ratioText !== null && ratio(ratioText) === ratioValue ? ratioText : String(ratioValue ?? '')}
+                  keyboardType="decimal-pad"
+                  placeholder="no limit"
+                  onChangeText={(text) => {
+                    setRatioText(text)
+                    onChange({ ...value, ratio: ratio(text) })
+                  }}
+                  onBlur={() => setRatioText(null)}
+                />
               </Field>
             </View>
             <View className="flex-1">
@@ -880,6 +897,9 @@ export function Renames() {
               </Button>
             </View>
           )}
+          {apply.data && apply.data.renamed > 0 && apply.data.problems.length > 0 && (
+            <Text className="font-sans text-xs text-ink-3">Renamed {apply.data.renamed} file{apply.data.renamed === 1 ? '' : 's'}</Text>
+          )}
           {apply.data?.problems.map((p) => (
             <ErrorText key={p}>{p}</ErrorText>
           ))}
@@ -901,6 +921,9 @@ export function Renames() {
                       <Checkbox checked={selected.has(s.id)} />
                       <View className="min-w-0 flex-1 gap-1">
                         <Diff from={s.src} to={s.dst} root={s.root} />
+                        {s.companions.map((file) => (
+                          <Diff key={file.src} from={file.src} to={file.dst} root={s.root} />
+                        ))}
                         <View className="flex-row items-center gap-2">
                           <Text className="font-sans text-xs text-ink-3">{s.reason}</Text>
                           {s.confidence === 'LOW' && <Badge tone="warn">guess</Badge>}

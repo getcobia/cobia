@@ -5,11 +5,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Deserialize;
 use sqlx::SqlitePool;
 use tokio::sync::Notify;
+use tokio::time::Instant;
 
 use super::catalog::{self, BookRow};
 use super::markup::plain;
@@ -243,39 +244,51 @@ async fn apple(state: &AppState, book: &BookRow) -> anyhow::Result<Option<Found>
         .map(|(_, b)| b.found()))
 }
 
-async fn open_library(state: &AppState, book: &BookRow) -> anyhow::Result<Option<Found>> {
-    let authors = book.authors();
-    let mut url = url::Url::parse("https://openlibrary.org/search.json")?;
-
-    match &book.isbn {
-        Some(isbn) => {
-            url.query_pairs_mut().append_pair("isbn", isbn);
-        },
-        None => {
-            url.query_pairs_mut().append_pair("title", &book.title);
-
-            if let Some(a) = authors.first() {
-                url.query_pairs_mut().append_pair("author", a);
-            }
-        },
-    }
-
+async fn open_library_search(http: &reqwest::Client, mut url: url::Url) -> anyhow::Result<Vec<OpenLibraryBook>> {
     url.query_pairs_mut().append_pair("limit", "10").append_pair(
         "fields",
         "key,title,author_name,first_publish_year,cover_i,subject,number_of_pages_median,ratings_average,ratings_count",
     );
 
-    let r: OpenLibraryResults = state.http.get(url).send().await?.error_for_status()?.json().await?;
+    let r: OpenLibraryResults = http.get(url).send().await?.error_for_status()?.json().await?;
+    Ok(r.docs)
+}
 
-    let best = r
-        .docs
+async fn open_library_match(
+    http: &reqwest::Client,
+    mut url: url::Url,
+    isbn: Option<&str>,
+    title: &str,
+    authors: &[String],
+) -> anyhow::Result<Option<OpenLibraryBook>> {
+    if let Some(isbn) = isbn {
+        let mut isbn_url = url.clone();
+        isbn_url.query_pairs_mut().append_pair("isbn", isbn);
+
+        if let Some(d) = open_library_search(http, isbn_url).await?.into_iter().last() {
+            return Ok(Some(d));
+        }
+    }
+
+    url.query_pairs_mut().append_pair("title", title);
+    if let Some(author) = authors.first() {
+        url.query_pairs_mut().append_pair("author", author);
+    }
+
+    Ok(open_library_search(http, url)
+        .await?
         .into_iter()
         .filter_map(|d| {
-            let s = if book.isbn.is_some() { 9 } else { score(&book.title, &authors, &d.title, &d.author_name)? };
+            let s = score(title, authors, &d.title, &d.author_name)?;
             Some((s, d))
         })
         .max_by_key(|(s, _)| *s)
-        .map(|(_, d)| d);
+        .map(|(_, d)| d))
+}
+
+async fn open_library(state: &AppState, book: &BookRow) -> anyhow::Result<Option<Found>> {
+    let url = url::Url::parse("https://openlibrary.org/search.json")?;
+    let best = open_library_match(&state.http, url, book.isbn.as_deref(), &book.title, &book.authors()).await?;
 
     let Some(d) = best else { return Ok(None) };
 
@@ -478,17 +491,33 @@ async fn save(db: &SqlitePool, book: &BookRow, found: Option<Found>) -> sqlx::Re
     Ok(updated.rows_affected() != 0)
 }
 
+const RETRY_DELAY: Duration = Duration::from_secs(900);
+
+async fn next_id(
+    db: &sqlx::SqlitePool,
+    retries: &mut HashMap<i64, Instant>,
+    now: Instant,
+) -> sqlx::Result<Option<i64>> {
+    retries.retain(|_, until| *until > now);
+    let excluded = serde_json::json!(retries.keys().copied().collect::<Vec<_>>()).to_string();
+
+    sqlx::query_scalar(
+        "SELECT id FROM books WHERE fetched_at IS NULL AND id NOT IN (SELECT value FROM json_each(?))
+         ORDER BY added_at DESC, id LIMIT 1",
+    )
+    .bind(excluded)
+    .fetch_optional(db)
+    .await
+}
+
 pub fn spawn(state: Arc<AppState>) {
     tokio::spawn(async move {
         let mut changed: HashSet<String> = HashSet::new();
+        let mut retries = HashMap::new();
         let mut since = 0;
 
         loop {
-            let next: Option<i64> =
-                sqlx::query_scalar("SELECT id FROM books WHERE fetched_at IS NULL ORDER BY added_at DESC, id LIMIT 1")
-                    .fetch_optional(&state.db)
-                    .await
-                    .unwrap_or(None);
+            let next = next_id(&state.db, &mut retries, Instant::now()).await.unwrap_or(None);
 
             let book = match next {
                 Some(id) => catalog::book(&state.db, id).await.ok().flatten(),
@@ -500,9 +529,11 @@ pub fn spawn(state: Arc<AppState>) {
                     state.events.send(Event::LibraryChanged { library });
                 }
 
+                let until =
+                    retries.values().copied().min().unwrap_or_else(|| Instant::now() + Duration::from_secs(3600));
                 tokio::select! {
                     _ = state.books.online.wake.notified() => {}
-                    _ = tokio::time::sleep(Duration::from_secs(3600)) => {}
+                    _ = tokio::time::sleep_until(until) => {}
                 }
 
                 continue;
@@ -532,19 +563,15 @@ pub fn spawn(state: Arc<AppState>) {
                             state.events.send(Event::LibraryChanged { library });
                         }
                     }
-
-                    // Apple's search takes about twenty a minute.
-                    tokio::time::sleep(Duration::from_secs(3)).await;
                 },
                 Err(e) => {
                     tracing::warn!("looking up {:?} online: {e:#}; trying again later", book.title);
-
-                    tokio::select! {
-                        _ = state.books.online.wake.notified() => {}
-                        _ = tokio::time::sleep(Duration::from_secs(900)) => {}
-                    }
+                    retries.insert(book.id, Instant::now() + RETRY_DELAY);
                 },
             }
+
+            // Apple's search takes about twenty a minute.
+            tokio::time::sleep(Duration::from_secs(3)).await;
         }
     });
 }
@@ -552,6 +579,27 @@ pub fn spawn(state: Arc<AppState>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn skips_backed_off_books_until_they_can_retry() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE books (id INTEGER PRIMARY KEY, added_at INTEGER, fetched_at INTEGER)")
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO books VALUES (1, 2, NULL), (2, 1, NULL)").execute(&db).await.unwrap();
+
+        let now = Instant::now();
+        let mut retries = HashMap::new();
+        assert_eq!(next_id(&db, &mut retries, now).await.unwrap(), Some(1));
+
+        retries.insert(1, now + RETRY_DELAY);
+        assert_eq!(next_id(&db, &mut retries, now).await.unwrap(), Some(2));
+        sqlx::query("UPDATE books SET fetched_at = 3 WHERE id = 2").execute(&db).await.unwrap();
+
+        assert_eq!(next_id(&db, &mut retries, now).await.unwrap(), None);
+        assert_eq!(next_id(&db, &mut retries, now + RETRY_DELAY).await.unwrap(), Some(1));
+    }
 
     fn s(t: &str, a: &[&str], ft: &str, fa: &[&str]) -> Option<u32> {
         let a: Vec<String> = a.iter().map(|x| x.to_string()).collect();
@@ -573,6 +621,61 @@ mod tests {
         assert_eq!(s("Dune", &["Frank Herbert"], "Dune", &["Someone Else"]), None);
         assert_eq!(s("Dune", &[], "Dune Messiah", &["Frank Herbert"]), None);
         assert_eq!(s("It's Over", &["Kazuki Miya"], "Its Over", &["Miya Kazuki"]), Some(5));
+    }
+
+    #[tokio::test]
+    async fn searches_by_title_and_author_only_after_an_isbn_miss() {
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+
+        use axum::extract::Query;
+        use axum::routing::get;
+        use axum::{Json, Router};
+        use serde_json::json;
+
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let app = Router::new().route(
+            "/search.json",
+            get({
+                let requests = Arc::clone(&requests);
+                move |Query(q): Query<HashMap<String, String>>| async move {
+                    requests.lock().unwrap().push(q.clone());
+
+                    let docs = match q.get("isbn").map(String::as_str) {
+                        Some("9780000000002") => json!([{ "key": "/works/isbn", "title": "Different edition" }]),
+                        Some(_) => json!([]),
+                        None => json!([{ "key": "/works/text", "title": "Dune", "author_name": ["Frank Herbert"] }]),
+                    };
+                    Json(json!({ "docs": docs }))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = url::Url::parse(&format!("http://{}/search.json", listener.local_addr().unwrap())).unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let http = reqwest::Client::new();
+
+        for (isbn, author, expected) in [
+            ("9780000000002", "Frank Herbert", Some("/works/isbn")),
+            ("9780000000019", "Frank Herbert", Some("/works/text")),
+            ("9780000000026", "Jane Austen", None),
+        ] {
+            let found = open_library_match(&http, url.clone(), Some(isbn), "Dune", &[author.into()]).await.unwrap();
+            assert_eq!(found.as_ref().map(|d| d.key.as_str()), expected);
+        }
+
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 5);
+        for (index, isbn) in [(0, "9780000000002"), (1, "9780000000019"), (3, "9780000000026")] {
+            assert_eq!(requests[index].get("isbn").map(String::as_str), Some(isbn));
+            assert!(!requests[index].contains_key("title"));
+        }
+        for (index, author) in [(2, "Frank Herbert"), (4, "Jane Austen")] {
+            assert!(!requests[index].contains_key("isbn"));
+            assert_eq!(requests[index].get("title").map(String::as_str), Some("Dune"));
+            assert_eq!(requests[index].get("author").map(String::as_str), Some(author));
+        }
+        server.abort();
     }
 
     #[test]

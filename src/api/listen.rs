@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_graphql::{Context, InputObject, Object};
-use axum::extract::ws::{WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -21,10 +22,10 @@ use crate::auth::{self, User};
 use crate::error::{ApiError, ApiResult};
 use crate::media::audio::Format;
 use crate::music::catalog::{self, Track};
-use crate::music::listen::{Command, NewRoom, Room};
+use crate::music::listen::{Command, MAX_QUEUE, NewRoom, QUEUE_TOO_LONG, Room};
 use crate::notifications;
 use crate::state::AppState;
-use crate::together::now_ms;
+use crate::together::{MAX_ROOM_MESSAGE_BYTES, now_ms};
 
 /// Every music library, for what's in a room: whoever's in it may hear what the host queued.
 fn all_music(state: &AppState) -> Vec<String> {
@@ -155,11 +156,7 @@ impl ListenRoomView {
     async fn tracks(&self, ctx: &Context<'_>) -> ApiResult<Vec<TrackView>> {
         let state = ctx.state();
         let queue = self.room.info().queue;
-        let mut unique = queue.clone();
-        unique.sort_unstable();
-        unique.dedup();
-        let found = catalog::tracks(&state.db, &all_music(state), &unique).await?;
-        let ordered: Vec<Track> = queue.iter().filter_map(|id| found.iter().find(|t| t.id == *id).cloned()).collect();
+        let ordered = catalog::tracks(&state.db, &all_music(state), &queue).await?;
         track_views(state, self.user.as_ref().map(|u| u.id), ordered, &Base::room(&self.room.code)).await
     }
 
@@ -213,6 +210,42 @@ pub struct NewListenRoom {
     public: bool,
 }
 
+fn remap_queue(
+    ids: &[i64],
+    available: &HashMap<i64, f64>,
+    current: usize,
+    position: f64,
+) -> (Vec<(i64, f64)>, usize, f64) {
+    let mut tracks = Vec::with_capacity(ids.len());
+    let mut remapped = None;
+    let mut kept_before = 0usize;
+
+    for (index, id) in ids.iter().enumerate() {
+        let Some(&duration) = available.get(id) else {
+            continue;
+        };
+
+        let new_index = tracks.len();
+        tracks.push((*id, duration));
+
+        if index < current {
+            kept_before += 1;
+        } else if index == current {
+            remapped = Some(new_index);
+        }
+    }
+
+    let position = if position.is_finite() { position.max(0.0) } else { 0.0 };
+
+    match remapped {
+        Some(index) => (tracks, index, position),
+        None => {
+            let index = kept_before.min(tracks.len().saturating_sub(1));
+            (tracks, index, 0.0)
+        },
+    }
+}
+
 /// Tracks both the contributor and the host can play, in the requested order.
 async fn checked(
     db: &SqlitePool,
@@ -248,8 +281,18 @@ impl ListenMutation {
             return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't make public links"));
         }
 
+        if input.tracks.len() > MAX_QUEUE {
+            return Err(ApiError::bad_request(QUEUE_TOO_LONG));
+        }
+
         let libraries = crate::music::libraries(state, user);
-        let tracks = catalog::tracks(&state.db, &libraries, &input.tracks).await?;
+        let available: HashMap<i64, f64> = catalog::tracks(&state.db, &libraries, &input.tracks)
+            .await?
+            .into_iter()
+            .map(|t| (t.id, t.duration))
+            .collect();
+        let (tracks, current, position) =
+            remap_queue(&input.tracks, &available, input.current.max(0) as usize, input.position);
 
         if tracks.is_empty() {
             return Err(ApiError::bad_request("queue something to listen to first"));
@@ -263,9 +306,9 @@ impl ListenMutation {
                 NewRoom {
                     host_id: user.id,
                     host_name: user.username.clone(),
-                    tracks: tracks.into_iter().map(|t| (t.id, t.duration)).collect(),
-                    current: input.current.max(0) as usize,
-                    position: if input.position.is_finite() { input.position } else { 0.0 },
+                    tracks,
+                    current,
+                    position,
                     paused: input.paused,
                     public: input.public,
                 },
@@ -306,7 +349,10 @@ pub async fn socket(
             .unwrap_or_else(|| format!("Guest {}", GUEST_NAMES.choose(&mut rand::rng()).unwrap_or(&"Guest"))),
     };
 
-    Ok(ws.on_upgrade(move |socket| connection(state, room, token, user, name, socket)))
+    Ok(ws
+        .max_message_size(MAX_ROOM_MESSAGE_BYTES)
+        .max_frame_size(MAX_ROOM_MESSAGE_BYTES)
+        .on_upgrade(move |socket| connection(state, room, token, user, name, socket)))
 }
 
 async fn connection(
@@ -315,7 +361,7 @@ async fn connection(
     token: Option<String>,
     user: Option<User>,
     name: String,
-    socket: WebSocket,
+    mut socket: WebSocket,
 ) {
     let updates = room.subscribe();
     let user_id = user.as_ref().map(|u| u.id);
@@ -331,7 +377,10 @@ async fn connection(
     if authorize().await.is_err() {
         return;
     }
-    let me = room.join(name, user_id, user.as_ref().and_then(|u| u.avatar));
+    let Some(me) = room.join(name, user_id, user.as_ref().and_then(|u| u.avatar)) else {
+        let _ = socket.send(Message::Text(r#"{"type":"ended"}"#.into())).await;
+        return;
+    };
 
     room_socket::run(
         socket,
@@ -378,22 +427,26 @@ async fn handle(state: &AppState, room: &Arc<Room>, me: u64, user: Option<&User>
         Command::Queue { tracks, current, position } => match user {
             _ if !room.can_control(me) => Err("only the host can change the queue in this room"),
             None => Err("sign in to change what's queued"),
+            _ if tracks.len() > MAX_QUEUE => Err(QUEUE_TOO_LONG),
             Some(u) => match checked_for_room(state, u, info.host_id, &tracks).await {
-                Ok(t) if !t.is_empty() => {
-                    room.set_queue(me, t, current, position);
-                    save(Ok(())).await
+                Ok(found) => {
+                    let available: HashMap<i64, f64> = found.into_iter().collect();
+                    let (t, current, position) = remap_queue(&tracks, &available, current, position);
+                    if t.is_empty() {
+                        Err("none of that can be played here")
+                    } else {
+                        save(room.set_queue(me, t, current, position)).await
+                    }
                 },
-                _ => Err("none of that can be played here"),
+                Err(_) => Err("none of that can be played here"),
             },
         },
         Command::Add { tracks, next } => match user {
             _ if !room.can_control(me) => Err("only the host can change the queue in this room"),
             None => Err("sign in to add to the queue"),
+            _ if tracks.len() > MAX_QUEUE => Err(QUEUE_TOO_LONG),
             Some(u) => match checked_for_room(state, u, info.host_id, &tracks).await {
-                Ok(t) if !t.is_empty() => {
-                    room.add(me, t, next);
-                    save(Ok(())).await
-                },
+                Ok(t) if !t.is_empty() => save(room.add(me, t, next)).await,
                 _ => Err("none of that can be played here"),
             },
         },
@@ -423,11 +476,7 @@ async fn handle(state: &AppState, room: &Arc<Room>, me: u64, user: Option<&User>
                 Err("only whoever started the room can end it")
             }
         },
-        other => {
-            let structural = matches!(other, Command::Skip { .. } | Command::Remove { .. } | Command::Move { .. });
-            let r = room.command(me, other);
-            if structural { save(r).await } else { r }
-        },
+        other => state.music.listen.command(&state.db, room, me, other).await,
     };
 
     result.err().map(error)
@@ -569,6 +618,58 @@ mod tests {
         assert!(queue_visible_in(&db, &libs, &[1]).await.unwrap());
         assert!(!queue_visible_in(&db, &libs, &[1, 2]).await.unwrap());
     }
+
+    #[test]
+    fn remap_queue_shifts_current_when_earlier_tracks_are_filtered() {
+        let available = HashMap::from([(20, 180.0), (30, 210.0), (40, 240.0)]);
+
+        let (tracks, current, position) = remap_queue(&[10, 20, 99, 30, 40], &available, 3, 42.5);
+
+        assert_eq!(tracks, vec![(20, 180.0), (30, 210.0), (40, 240.0)]);
+        assert_eq!(current, 1);
+        assert_eq!(position, 42.5);
+    }
+
+    #[test]
+    fn remap_queue_preserves_duplicate_track_position_by_index() {
+        let available = HashMap::from([(20, 180.0), (30, 210.0)]);
+
+        let (tracks, current, position) = remap_queue(&[10, 20, 30, 20], &available, 3, 15.0);
+
+        assert_eq!(tracks, vec![(20, 180.0), (30, 210.0), (20, 180.0)]);
+        assert_eq!(current, 2);
+        assert_eq!(position, 15.0);
+    }
+
+    #[test]
+    fn remap_queue_resets_position_when_current_track_is_filtered() {
+        let available = HashMap::from([(20, 180.0), (40, 240.0)]);
+
+        let (tracks, current, position) = remap_queue(&[10, 20, 30, 40], &available, 2, 55.0);
+        assert_eq!(tracks, vec![(20, 180.0), (40, 240.0)]);
+        assert_eq!(current, 1);
+        assert_eq!(position, 0.0);
+
+        let (tracks, current, position) = remap_queue(&[20, 40, 50], &available, 2, 55.0);
+        assert_eq!(tracks, vec![(20, 180.0), (40, 240.0)]);
+        assert_eq!(current, 1);
+        assert_eq!(position, 0.0);
+    }
+
+    #[test]
+    fn remap_queue_sanitizes_position_and_handles_empty_result() {
+        let available = HashMap::from([(20, 180.0)]);
+
+        let (_, current, position) = remap_queue(&[20], &available, 0, f64::NAN);
+        assert_eq!((current, position), (0, 0.0));
+
+        let (_, current, position) = remap_queue(&[20], &available, 0, -5.0);
+        assert_eq!((current, position), (0, 0.0));
+
+        let (tracks, current, position) = remap_queue(&[10, 30], &available, 1, 12.0);
+        assert!(tracks.is_empty());
+        assert_eq!((current, position), (0, 0.0));
+    }
 }
 
 #[cfg(test)]
@@ -593,5 +694,16 @@ mod queue_access_tests {
         let host = vec!["Host".to_string(), "Music".to_string()];
         let tracks = checked(&db, contributor, &host, &[3, 1, 2, 1]).await.unwrap();
         assert_eq!(tracks, vec![(1, 180.0), (1, 180.0)]);
+    }
+
+    #[tokio::test]
+    async fn room_tracks_preserve_duplicates_and_skip_unavailable_ids() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::query("INSERT INTO tracks (id, library, path, size, mtime, album_key, title, artist, artists, album, duration, codec, suffix, added_at)
+                     SELECT value, CASE WHEN value = 3 THEN 'Hidden' ELSE 'Music' END, value, 1, 0, '', '', '', '[]', '', 1, 'mp3', 'mp3', 0 FROM json_each('[1,2,3]')")
+            .execute(&db).await.unwrap();
+        let tracks = catalog::tracks(&db, &["Music".into()], &[2, 1, 2, 4, 3]).await.unwrap();
+        assert_eq!(tracks.iter().map(|t| t.id).collect::<Vec<_>>(), [2, 1, 2]);
     }
 }

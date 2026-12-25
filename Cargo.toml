@@ -43,7 +43,7 @@ repository = "https://github.com/getcobia/cobia"
 [features]
 default = ["web-ui", "metadata", "torrent", "extensions"]
 web-ui = ["dep:rust-embed"]
-metadata = []
+metadata = ["dep:httpdate"]
 torrent = ["metadata", "dep:libtorrent-sys"]
 smtp = ["dep:lettre"]
 extensions = [
@@ -105,6 +105,7 @@ sha2 = "0.10"
 sqlx = { version = "0.9", default-features = false, features = [
     "runtime-tokio",
     "sqlite",
+    "regexp",
     "migrate",
     "macros",
     "json",
@@ -161,6 +162,7 @@ ring = { version = "0.17", optional = true }
 rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = { version = "1", optional = true }
 webauthn-rs = "0.5"
+httpdate = { version = "1", optional = true }
 hex = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 async-graphql = { version = "7.2.1", default-features = false, features = [

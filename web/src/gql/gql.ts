@@ -61,7 +61,7 @@ type Documents = {
     "\n  mutation AddProfile($input: ProfileInput!) {\n    addProfile(input: $input) {\n      raw\n    }\n  }\n": typeof types.AddProfileDocument,
     "\n  mutation UpdateProfile($name: String!, $input: ProfileInput!) {\n    updateProfile(name: $name, input: $input) {\n      raw\n    }\n  }\n": typeof types.UpdateProfileDocument,
     "\n  mutation RemoveProfile($name: String!) {\n    removeProfile(name: $name) {\n      raw\n    }\n  }\n": typeof types.RemoveProfileDocument,
-    "\n  query RenameSuggestions {\n    renameSuggestions {\n      id\n      library\n      managed\n      root\n      src\n      dst\n      reason\n      confidence\n    }\n  }\n": typeof types.RenameSuggestionsDocument,
+    "\n  query RenameSuggestions {\n    renameSuggestions {\n      id\n      library\n      managed\n      root\n      src\n      dst\n      reason\n      confidence\n      companions {\n        src\n        dst\n      }\n    }\n  }\n": typeof types.RenameSuggestionsDocument,
     "\n  query FileHistory {\n    fileHistory {\n      batch\n      label\n      at\n      count\n      undone\n      operations {\n        kind\n        src\n        dst\n      }\n    }\n  }\n": typeof types.FileHistoryDocument,
     "\n  mutation RefreshRenameSuggestions {\n    refreshRenameSuggestions\n  }\n": typeof types.RefreshRenameSuggestionsDocument,
     "\n  mutation ApplyRenames($ids: [Int!]!) {\n    applyRenames(ids: $ids) {\n      renamed\n      problems\n    }\n  }\n": typeof types.ApplyRenamesDocument,
@@ -80,6 +80,8 @@ type Documents = {
     "\n  query Invites {\n    invites {\n      id\n      label\n      createdBy\n      expiresAt\n      maxUses\n      uses\n      revoked\n      scope {\n        allLibraries\n        libraries\n        request\n        autoApprove\n        requestLimit\n        manageRequests\n        manageShows\n        downloads\n        editMetadata\n        watchTogether\n        shareLinks\n        clip\n        clipMaxLength\n        clipLimit\n        clipStorage\n        clipLinks\n        offlineDownloads\n        invite\n        inviteLimit\n        manageExtensions\n      }\n    }\n  }\n": typeof types.InvitesDocument,
     "\n  mutation CreateInvite($label: String!, $maxUses: Int!, $expiresInHours: Int!, $email: String, $scope: PermissionOverridesInput) {\n    createInvite(label: $label, maxUses: $maxUses, expiresInHours: $expiresInHours, email: $email, scope: $scope) {\n      link\n    }\n  }\n": typeof types.CreateInviteDocument,
     "\n  mutation RevokeInvite($id: Int!) {\n    revokeInvite(id: $id)\n  }\n": typeof types.RevokeInviteDocument,
+    "\n  query LinkedAccounts {\n    linkedAccounts {\n      extension\n      extensionName\n      identity\n      linkedAt\n    }\n  }\n": typeof types.LinkedAccountsDocument,
+    "\n  mutation UnlinkAccount($extension: String!) {\n    unlinkAccount(extension: $extension)\n  }\n": typeof types.UnlinkAccountDocument,
     "\n  query SignInProfiles {\n    signInProfiles {\n      key\n      avatar\n      passkey\n    }\n  }\n": typeof types.SignInProfilesDocument,
     "\n  mutation Setup($username: String!, $password: String!) {\n    setup(username: $username, password: $password) {\n      user {\n        id\n      }\n    }\n  }\n": typeof types.SetupDocument,
     "\n  mutation SignIn($username: String, $profile: String, $password: String!) {\n    signIn(username: $username, profile: $profile, password: $password) {\n      user {\n        id\n      }\n    }\n  }\n": typeof types.SignInDocument,
@@ -111,6 +113,7 @@ type Documents = {
     "\n  mutation UpdateSeries($id: Int!, $patch: SeriesPatch!) {\n    updateSeries(id: $id, patch: $patch) {\n      ...SeriesFields\n    }\n  }\n": typeof types.UpdateSeriesDocument,
     "\n  mutation RefreshSeriesSchedule($id: Int!) {\n    refreshSeriesSchedule(id: $id) {\n      id\n    }\n  }\n": typeof types.RefreshSeriesScheduleDocument,
     "\n  mutation RemoveSeries($id: Int!) {\n    removeSeries(id: $id)\n  }\n": typeof types.RemoveSeriesDocument,
+    "\n  query SeriesOptions {\n    seriesOptions {\n      profiles\n      sources\n    }\n  }\n": typeof types.SeriesOptionsDocument,
     "\n  query NamingPreview($id: Int!, $file: String!) {\n    series(id: $id) {\n      namingPreview(file: $file) {\n        samples\n        error\n      }\n    }\n  }\n": typeof types.NamingPreviewDocument,
     "\n  query Transfers {\n    downloadEngine {\n      downloadRate\n      killSwitch\n    }\n    downloads {\n      id\n      state\n      size\n      live {\n        done\n      }\n    }\n  }\n": typeof types.TransfersDocument,
     "\n  mutation SignOut {\n    signOut\n  }\n": typeof types.SignOutDocument,
@@ -136,9 +139,9 @@ type Documents = {
     "\n  mutation MarkNotificationsRead($ids: [Int!]) {\n    markNotificationsRead(ids: $ids) {\n      ...InboxFields\n    }\n  }\n": typeof types.MarkNotificationsReadDocument,
     "\n  mutation DeleteNotifications($id: Int) {\n    deleteNotifications(id: $id) {\n      ...InboxFields\n    }\n  }\n": typeof types.DeleteNotificationsDocument,
     "\n  mutation ClearNotifications($throughId: Int!) {\n    deleteNotifications(throughId: $throughId) {\n      ...InboxFields\n    }\n  }\n": typeof types.ClearNotificationsDocument,
-    "\n  query LibraryAlbums($library: String!, $sort: AlbumSort!) {\n    albums(library: $library, sort: $sort, limit: 5000) {\n      ...AlbumCard\n    }\n  }\n": typeof types.LibraryAlbumsDocument,
+    "\n  query LibraryAlbums($library: String!, $sort: AlbumSort!, $offset: Int!, $limit: Int!) {\n    albums(library: $library, sort: $sort, offset: $offset, limit: $limit) {\n      ...AlbumCard\n    }\n  }\n": typeof types.LibraryAlbumsDocument,
     "\n  query LibraryArtists($library: String!) {\n    artists(library: $library) {\n      ...ArtistCard\n    }\n  }\n": typeof types.LibraryArtistsDocument,
-    "\n  query LibrarySongs($library: String!, $query: String!) {\n    songs(library: $library, query: $query, limit: 300) {\n      ...MusicTrack\n    }\n  }\n": typeof types.LibrarySongsDocument,
+    "\n  query LibrarySongs($library: String!, $query: String!, $offset: Int!, $limit: Int!) {\n    songs(library: $library, query: $query, offset: $offset, limit: $limit) {\n      ...MusicTrack\n    }\n  }\n": typeof types.LibrarySongsDocument,
     "\n  query Playlists {\n    playlists {\n      ...PlaylistCard\n    }\n  }\n": typeof types.PlaylistsDocument,
     "\n  query PlayQueue {\n    playQueue {\n      tracks {\n        ...MusicTrack\n      }\n      current\n      position\n      shuffled\n      repeat\n      changedBy\n      updatedAt\n    }\n  }\n": typeof types.PlayQueueDocument,
     "\n  query Track($id: Int!) {\n    track(id: $id) {\n      ...MusicTrack\n    }\n  }\n": typeof types.TrackDocument,
@@ -171,7 +174,7 @@ type Documents = {
     "\n  query MoreByArtist($id: Int!) {\n    artist(id: $id) {\n      albums {\n        ...AlbumCard\n      }\n    }\n  }\n": typeof types.MoreByArtistDocument,
     "\n  query Artist($id: Int!) {\n    artist(id: $id) {\n      ...ArtistCard\n      coverTint\n      albums {\n        ...AlbumCard\n        releaseTypes\n      }\n      appearsOn {\n        ...AlbumCard\n      }\n      topTracks(count: 200) {\n        ...MusicTrack\n      }\n    }\n  }\n": typeof types.ArtistDocument,
     "\n  query Calendar($from: Int!, $to: Int!) {\n    calendar(from: $from, to: $to) {\n      ...CalendarEntryFields\n    }\n  }\n": typeof types.CalendarDocument,
-    "\n  query Clips($scope: ClipScope!, $kind: ClipKind, $book: Int) {\n    clips(scope: $scope, kind: $kind, book: $book) {\n      ...ClipFields\n    }\n    clipAllowance {\n      ...ClipAllowanceFields\n    }\n  }\n": typeof types.ClipsDocument,
+    "\n  query Clips($scope: ClipScope!, $kind: ClipKind, $book: Int, $after: String) {\n    clipsPage(scope: $scope, kind: $kind, book: $book, after: $after) {\n      clips {\n        ...ClipFields\n      }\n      nextCursor\n    }\n    clipAllowance {\n      ...ClipAllowanceFields\n    }\n  }\n": typeof types.ClipsDocument,
     "\n  mutation RenderClip($id: Int!) {\n    renderClip(id: $id) {\n      ...ClipFields\n    }\n  }\n": typeof types.RenderClipDocument,
     "\n  mutation ClipsUpdateClip($id: Int!, $input: ClipPatch!) {\n    updateClip(id: $id, input: $input) {\n      ...ClipFields\n    }\n  }\n": typeof types.ClipsUpdateClipDocument,
     "\n  mutation ClipsShareClip($id: Int!, $users: [Int!]!) {\n    shareClip(id: $id, users: $users) {\n      ...ClipFields\n    }\n  }\n": typeof types.ClipsShareClipDocument,
@@ -195,9 +198,10 @@ type Documents = {
     "\n  query AccountLink($code: String!) {\n    accountLink(code: $code) {\n      extensionName\n      identity\n      can\n    }\n  }\n": typeof types.AccountLinkDocument,
     "\n  mutation ConfirmAccountLink($code: String!) {\n    confirmAccountLink(code: $code) {\n      extension\n    }\n  }\n": typeof types.ConfirmAccountLinkDocument,
     "\n  query ListenRoom($code: String!) {\n    listenRoom(code: $code) {\n      code\n      hostName\n      signedIn\n      isHost\n      canShare\n      canInvite\n      tracks {\n        ...MusicTrack\n      }\n    }\n  }\n": typeof types.ListenRoomDocument,
-    "\n  query Playlist($id: Int!) {\n    playlist(id: $id) {\n      ...PlaylistCard\n      tracks {\n        ...MusicTrack\n      }\n    }\n  }\n": typeof types.PlaylistDocument,
+    "\n  query Playlist($id: Int!) {\n    playlist(id: $id) {\n      ...PlaylistCard\n      trackEntries {\n        id\n        track {\n          ...MusicTrack\n        }\n      }\n    }\n  }\n": typeof types.PlaylistDocument,
     "\n  mutation UpdatePlaylist($id: Int!, $input: PlaylistInput!) {\n    updatePlaylist(id: $id, input: $input) {\n      id\n    }\n  }\n": typeof types.UpdatePlaylistDocument,
     "\n  mutation DeletePlaylist($id: Int!) {\n    deletePlaylist(id: $id)\n  }\n": typeof types.DeletePlaylistDocument,
+    "\n  mutation RemovePlaylistTrack($id: Int!, $entryId: Int!) {\n    removePlaylistTrack(id: $id, entryId: $entryId)\n  }\n": typeof types.RemovePlaylistTrackDocument,
     "\n  query Requests {\n    requests {\n      id\n      user {\n        ...Person\n      }\n      name\n      kind\n      year\n      poster\n      library\n      state\n      title {\n        id\n      }\n      note\n      createdAt\n      have\n      aired\n    }\n  }\n": typeof types.RequestsDocument,
     "\n  mutation ApproveRequest($id: Int!) {\n    approveRequest(id: $id) {\n      id\n    }\n  }\n": typeof types.ApproveRequestDocument,
     "\n  mutation DeclineRequest($id: Int!) {\n    declineRequest(id: $id) {\n      id\n    }\n  }\n": typeof types.DeclineRequestDocument,
@@ -215,8 +219,6 @@ type Documents = {
     "\n  mutation StartPasskeyRegistration($name: String) {\n    startPasskeyRegistration(name: $name) {\n      challenge\n      options\n    }\n  }\n": typeof types.StartPasskeyRegistrationDocument,
     "\n  mutation FinishPasskeyRegistration($challenge: String!, $credential: JSON!) {\n    finishPasskeyRegistration(challenge: $challenge, credential: $credential) {\n      id\n    }\n  }\n": typeof types.FinishPasskeyRegistrationDocument,
     "\n  mutation DeletePasskey($id: Int!) {\n    deletePasskey(id: $id) {\n      id\n    }\n  }\n": typeof types.DeletePasskeyDocument,
-    "\n  query LinkedAccounts {\n    linkedAccounts {\n      extension\n      extensionName\n      identity\n      linkedAt\n    }\n  }\n": typeof types.LinkedAccountsDocument,
-    "\n  mutation UnlinkAccount($extension: String!) {\n    unlinkAccount(extension: $extension)\n  }\n": typeof types.UnlinkAccountDocument,
     "\n  mutation ChangePassword($current: String!, $new: String!) {\n    changePassword(current: $current, new: $new)\n  }\n": typeof types.ChangePasswordDocument,
     "\n  query MyEmail {\n    viewer {\n      email\n    }\n  }\n": typeof types.MyEmailDocument,
     "\n  mutation SetEmail($email: String, $password: String!) {\n    setEmail(email: $email, password: $password)\n  }\n": typeof types.SetEmailDocument,
@@ -283,7 +285,7 @@ const documents: Documents = {
     "\n  mutation AddProfile($input: ProfileInput!) {\n    addProfile(input: $input) {\n      raw\n    }\n  }\n": types.AddProfileDocument,
     "\n  mutation UpdateProfile($name: String!, $input: ProfileInput!) {\n    updateProfile(name: $name, input: $input) {\n      raw\n    }\n  }\n": types.UpdateProfileDocument,
     "\n  mutation RemoveProfile($name: String!) {\n    removeProfile(name: $name) {\n      raw\n    }\n  }\n": types.RemoveProfileDocument,
-    "\n  query RenameSuggestions {\n    renameSuggestions {\n      id\n      library\n      managed\n      root\n      src\n      dst\n      reason\n      confidence\n    }\n  }\n": types.RenameSuggestionsDocument,
+    "\n  query RenameSuggestions {\n    renameSuggestions {\n      id\n      library\n      managed\n      root\n      src\n      dst\n      reason\n      confidence\n      companions {\n        src\n        dst\n      }\n    }\n  }\n": types.RenameSuggestionsDocument,
     "\n  query FileHistory {\n    fileHistory {\n      batch\n      label\n      at\n      count\n      undone\n      operations {\n        kind\n        src\n        dst\n      }\n    }\n  }\n": types.FileHistoryDocument,
     "\n  mutation RefreshRenameSuggestions {\n    refreshRenameSuggestions\n  }\n": types.RefreshRenameSuggestionsDocument,
     "\n  mutation ApplyRenames($ids: [Int!]!) {\n    applyRenames(ids: $ids) {\n      renamed\n      problems\n    }\n  }\n": types.ApplyRenamesDocument,
@@ -302,6 +304,8 @@ const documents: Documents = {
     "\n  query Invites {\n    invites {\n      id\n      label\n      createdBy\n      expiresAt\n      maxUses\n      uses\n      revoked\n      scope {\n        allLibraries\n        libraries\n        request\n        autoApprove\n        requestLimit\n        manageRequests\n        manageShows\n        downloads\n        editMetadata\n        watchTogether\n        shareLinks\n        clip\n        clipMaxLength\n        clipLimit\n        clipStorage\n        clipLinks\n        offlineDownloads\n        invite\n        inviteLimit\n        manageExtensions\n      }\n    }\n  }\n": types.InvitesDocument,
     "\n  mutation CreateInvite($label: String!, $maxUses: Int!, $expiresInHours: Int!, $email: String, $scope: PermissionOverridesInput) {\n    createInvite(label: $label, maxUses: $maxUses, expiresInHours: $expiresInHours, email: $email, scope: $scope) {\n      link\n    }\n  }\n": types.CreateInviteDocument,
     "\n  mutation RevokeInvite($id: Int!) {\n    revokeInvite(id: $id)\n  }\n": types.RevokeInviteDocument,
+    "\n  query LinkedAccounts {\n    linkedAccounts {\n      extension\n      extensionName\n      identity\n      linkedAt\n    }\n  }\n": types.LinkedAccountsDocument,
+    "\n  mutation UnlinkAccount($extension: String!) {\n    unlinkAccount(extension: $extension)\n  }\n": types.UnlinkAccountDocument,
     "\n  query SignInProfiles {\n    signInProfiles {\n      key\n      avatar\n      passkey\n    }\n  }\n": types.SignInProfilesDocument,
     "\n  mutation Setup($username: String!, $password: String!) {\n    setup(username: $username, password: $password) {\n      user {\n        id\n      }\n    }\n  }\n": types.SetupDocument,
     "\n  mutation SignIn($username: String, $profile: String, $password: String!) {\n    signIn(username: $username, profile: $profile, password: $password) {\n      user {\n        id\n      }\n    }\n  }\n": types.SignInDocument,
@@ -333,6 +337,7 @@ const documents: Documents = {
     "\n  mutation UpdateSeries($id: Int!, $patch: SeriesPatch!) {\n    updateSeries(id: $id, patch: $patch) {\n      ...SeriesFields\n    }\n  }\n": types.UpdateSeriesDocument,
     "\n  mutation RefreshSeriesSchedule($id: Int!) {\n    refreshSeriesSchedule(id: $id) {\n      id\n    }\n  }\n": types.RefreshSeriesScheduleDocument,
     "\n  mutation RemoveSeries($id: Int!) {\n    removeSeries(id: $id)\n  }\n": types.RemoveSeriesDocument,
+    "\n  query SeriesOptions {\n    seriesOptions {\n      profiles\n      sources\n    }\n  }\n": types.SeriesOptionsDocument,
     "\n  query NamingPreview($id: Int!, $file: String!) {\n    series(id: $id) {\n      namingPreview(file: $file) {\n        samples\n        error\n      }\n    }\n  }\n": types.NamingPreviewDocument,
     "\n  query Transfers {\n    downloadEngine {\n      downloadRate\n      killSwitch\n    }\n    downloads {\n      id\n      state\n      size\n      live {\n        done\n      }\n    }\n  }\n": types.TransfersDocument,
     "\n  mutation SignOut {\n    signOut\n  }\n": types.SignOutDocument,
@@ -358,9 +363,9 @@ const documents: Documents = {
     "\n  mutation MarkNotificationsRead($ids: [Int!]) {\n    markNotificationsRead(ids: $ids) {\n      ...InboxFields\n    }\n  }\n": types.MarkNotificationsReadDocument,
     "\n  mutation DeleteNotifications($id: Int) {\n    deleteNotifications(id: $id) {\n      ...InboxFields\n    }\n  }\n": types.DeleteNotificationsDocument,
     "\n  mutation ClearNotifications($throughId: Int!) {\n    deleteNotifications(throughId: $throughId) {\n      ...InboxFields\n    }\n  }\n": types.ClearNotificationsDocument,
-    "\n  query LibraryAlbums($library: String!, $sort: AlbumSort!) {\n    albums(library: $library, sort: $sort, limit: 5000) {\n      ...AlbumCard\n    }\n  }\n": types.LibraryAlbumsDocument,
+    "\n  query LibraryAlbums($library: String!, $sort: AlbumSort!, $offset: Int!, $limit: Int!) {\n    albums(library: $library, sort: $sort, offset: $offset, limit: $limit) {\n      ...AlbumCard\n    }\n  }\n": types.LibraryAlbumsDocument,
     "\n  query LibraryArtists($library: String!) {\n    artists(library: $library) {\n      ...ArtistCard\n    }\n  }\n": types.LibraryArtistsDocument,
-    "\n  query LibrarySongs($library: String!, $query: String!) {\n    songs(library: $library, query: $query, limit: 300) {\n      ...MusicTrack\n    }\n  }\n": types.LibrarySongsDocument,
+    "\n  query LibrarySongs($library: String!, $query: String!, $offset: Int!, $limit: Int!) {\n    songs(library: $library, query: $query, offset: $offset, limit: $limit) {\n      ...MusicTrack\n    }\n  }\n": types.LibrarySongsDocument,
     "\n  query Playlists {\n    playlists {\n      ...PlaylistCard\n    }\n  }\n": types.PlaylistsDocument,
     "\n  query PlayQueue {\n    playQueue {\n      tracks {\n        ...MusicTrack\n      }\n      current\n      position\n      shuffled\n      repeat\n      changedBy\n      updatedAt\n    }\n  }\n": types.PlayQueueDocument,
     "\n  query Track($id: Int!) {\n    track(id: $id) {\n      ...MusicTrack\n    }\n  }\n": types.TrackDocument,
@@ -393,7 +398,7 @@ const documents: Documents = {
     "\n  query MoreByArtist($id: Int!) {\n    artist(id: $id) {\n      albums {\n        ...AlbumCard\n      }\n    }\n  }\n": types.MoreByArtistDocument,
     "\n  query Artist($id: Int!) {\n    artist(id: $id) {\n      ...ArtistCard\n      coverTint\n      albums {\n        ...AlbumCard\n        releaseTypes\n      }\n      appearsOn {\n        ...AlbumCard\n      }\n      topTracks(count: 200) {\n        ...MusicTrack\n      }\n    }\n  }\n": types.ArtistDocument,
     "\n  query Calendar($from: Int!, $to: Int!) {\n    calendar(from: $from, to: $to) {\n      ...CalendarEntryFields\n    }\n  }\n": types.CalendarDocument,
-    "\n  query Clips($scope: ClipScope!, $kind: ClipKind, $book: Int) {\n    clips(scope: $scope, kind: $kind, book: $book) {\n      ...ClipFields\n    }\n    clipAllowance {\n      ...ClipAllowanceFields\n    }\n  }\n": types.ClipsDocument,
+    "\n  query Clips($scope: ClipScope!, $kind: ClipKind, $book: Int, $after: String) {\n    clipsPage(scope: $scope, kind: $kind, book: $book, after: $after) {\n      clips {\n        ...ClipFields\n      }\n      nextCursor\n    }\n    clipAllowance {\n      ...ClipAllowanceFields\n    }\n  }\n": types.ClipsDocument,
     "\n  mutation RenderClip($id: Int!) {\n    renderClip(id: $id) {\n      ...ClipFields\n    }\n  }\n": types.RenderClipDocument,
     "\n  mutation ClipsUpdateClip($id: Int!, $input: ClipPatch!) {\n    updateClip(id: $id, input: $input) {\n      ...ClipFields\n    }\n  }\n": types.ClipsUpdateClipDocument,
     "\n  mutation ClipsShareClip($id: Int!, $users: [Int!]!) {\n    shareClip(id: $id, users: $users) {\n      ...ClipFields\n    }\n  }\n": types.ClipsShareClipDocument,
@@ -417,9 +422,10 @@ const documents: Documents = {
     "\n  query AccountLink($code: String!) {\n    accountLink(code: $code) {\n      extensionName\n      identity\n      can\n    }\n  }\n": types.AccountLinkDocument,
     "\n  mutation ConfirmAccountLink($code: String!) {\n    confirmAccountLink(code: $code) {\n      extension\n    }\n  }\n": types.ConfirmAccountLinkDocument,
     "\n  query ListenRoom($code: String!) {\n    listenRoom(code: $code) {\n      code\n      hostName\n      signedIn\n      isHost\n      canShare\n      canInvite\n      tracks {\n        ...MusicTrack\n      }\n    }\n  }\n": types.ListenRoomDocument,
-    "\n  query Playlist($id: Int!) {\n    playlist(id: $id) {\n      ...PlaylistCard\n      tracks {\n        ...MusicTrack\n      }\n    }\n  }\n": types.PlaylistDocument,
+    "\n  query Playlist($id: Int!) {\n    playlist(id: $id) {\n      ...PlaylistCard\n      trackEntries {\n        id\n        track {\n          ...MusicTrack\n        }\n      }\n    }\n  }\n": types.PlaylistDocument,
     "\n  mutation UpdatePlaylist($id: Int!, $input: PlaylistInput!) {\n    updatePlaylist(id: $id, input: $input) {\n      id\n    }\n  }\n": types.UpdatePlaylistDocument,
     "\n  mutation DeletePlaylist($id: Int!) {\n    deletePlaylist(id: $id)\n  }\n": types.DeletePlaylistDocument,
+    "\n  mutation RemovePlaylistTrack($id: Int!, $entryId: Int!) {\n    removePlaylistTrack(id: $id, entryId: $entryId)\n  }\n": types.RemovePlaylistTrackDocument,
     "\n  query Requests {\n    requests {\n      id\n      user {\n        ...Person\n      }\n      name\n      kind\n      year\n      poster\n      library\n      state\n      title {\n        id\n      }\n      note\n      createdAt\n      have\n      aired\n    }\n  }\n": types.RequestsDocument,
     "\n  mutation ApproveRequest($id: Int!) {\n    approveRequest(id: $id) {\n      id\n    }\n  }\n": types.ApproveRequestDocument,
     "\n  mutation DeclineRequest($id: Int!) {\n    declineRequest(id: $id) {\n      id\n    }\n  }\n": types.DeclineRequestDocument,
@@ -437,8 +443,6 @@ const documents: Documents = {
     "\n  mutation StartPasskeyRegistration($name: String) {\n    startPasskeyRegistration(name: $name) {\n      challenge\n      options\n    }\n  }\n": types.StartPasskeyRegistrationDocument,
     "\n  mutation FinishPasskeyRegistration($challenge: String!, $credential: JSON!) {\n    finishPasskeyRegistration(challenge: $challenge, credential: $credential) {\n      id\n    }\n  }\n": types.FinishPasskeyRegistrationDocument,
     "\n  mutation DeletePasskey($id: Int!) {\n    deletePasskey(id: $id) {\n      id\n    }\n  }\n": types.DeletePasskeyDocument,
-    "\n  query LinkedAccounts {\n    linkedAccounts {\n      extension\n      extensionName\n      identity\n      linkedAt\n    }\n  }\n": types.LinkedAccountsDocument,
-    "\n  mutation UnlinkAccount($extension: String!) {\n    unlinkAccount(extension: $extension)\n  }\n": types.UnlinkAccountDocument,
     "\n  mutation ChangePassword($current: String!, $new: String!) {\n    changePassword(current: $current, new: $new)\n  }\n": types.ChangePasswordDocument,
     "\n  query MyEmail {\n    viewer {\n      email\n    }\n  }\n": types.MyEmailDocument,
     "\n  mutation SetEmail($email: String, $password: String!) {\n    setEmail(email: $email, password: $password)\n  }\n": types.SetEmailDocument,
@@ -646,7 +650,7 @@ export function graphql(source: "\n  mutation RemoveProfile($name: String!) {\n 
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
-export function graphql(source: "\n  query RenameSuggestions {\n    renameSuggestions {\n      id\n      library\n      managed\n      root\n      src\n      dst\n      reason\n      confidence\n    }\n  }\n"): typeof import('./graphql').RenameSuggestionsDocument;
+export function graphql(source: "\n  query RenameSuggestions {\n    renameSuggestions {\n      id\n      library\n      managed\n      root\n      src\n      dst\n      reason\n      confidence\n      companions {\n        src\n        dst\n      }\n    }\n  }\n"): typeof import('./graphql').RenameSuggestionsDocument;
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
@@ -719,6 +723,14 @@ export function graphql(source: "\n  mutation CreateInvite($label: String!, $max
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
 export function graphql(source: "\n  mutation RevokeInvite($id: Int!) {\n    revokeInvite(id: $id)\n  }\n"): typeof import('./graphql').RevokeInviteDocument;
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(source: "\n  query LinkedAccounts {\n    linkedAccounts {\n      extension\n      extensionName\n      identity\n      linkedAt\n    }\n  }\n"): typeof import('./graphql').LinkedAccountsDocument;
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(source: "\n  mutation UnlinkAccount($extension: String!) {\n    unlinkAccount(extension: $extension)\n  }\n"): typeof import('./graphql').UnlinkAccountDocument;
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
@@ -846,6 +858,10 @@ export function graphql(source: "\n  mutation RemoveSeries($id: Int!) {\n    rem
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
+export function graphql(source: "\n  query SeriesOptions {\n    seriesOptions {\n      profiles\n      sources\n    }\n  }\n"): typeof import('./graphql').SeriesOptionsDocument;
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
 export function graphql(source: "\n  query NamingPreview($id: Int!, $file: String!) {\n    series(id: $id) {\n      namingPreview(file: $file) {\n        samples\n        error\n      }\n    }\n  }\n"): typeof import('./graphql').NamingPreviewDocument;
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
@@ -946,7 +962,7 @@ export function graphql(source: "\n  mutation ClearNotifications($throughId: Int
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
-export function graphql(source: "\n  query LibraryAlbums($library: String!, $sort: AlbumSort!) {\n    albums(library: $library, sort: $sort, limit: 5000) {\n      ...AlbumCard\n    }\n  }\n"): typeof import('./graphql').LibraryAlbumsDocument;
+export function graphql(source: "\n  query LibraryAlbums($library: String!, $sort: AlbumSort!, $offset: Int!, $limit: Int!) {\n    albums(library: $library, sort: $sort, offset: $offset, limit: $limit) {\n      ...AlbumCard\n    }\n  }\n"): typeof import('./graphql').LibraryAlbumsDocument;
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
@@ -954,7 +970,7 @@ export function graphql(source: "\n  query LibraryArtists($library: String!) {\n
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
-export function graphql(source: "\n  query LibrarySongs($library: String!, $query: String!) {\n    songs(library: $library, query: $query, limit: 300) {\n      ...MusicTrack\n    }\n  }\n"): typeof import('./graphql').LibrarySongsDocument;
+export function graphql(source: "\n  query LibrarySongs($library: String!, $query: String!, $offset: Int!, $limit: Int!) {\n    songs(library: $library, query: $query, offset: $offset, limit: $limit) {\n      ...MusicTrack\n    }\n  }\n"): typeof import('./graphql').LibrarySongsDocument;
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
@@ -1086,7 +1102,7 @@ export function graphql(source: "\n  query Calendar($from: Int!, $to: Int!) {\n 
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
-export function graphql(source: "\n  query Clips($scope: ClipScope!, $kind: ClipKind, $book: Int) {\n    clips(scope: $scope, kind: $kind, book: $book) {\n      ...ClipFields\n    }\n    clipAllowance {\n      ...ClipAllowanceFields\n    }\n  }\n"): typeof import('./graphql').ClipsDocument;
+export function graphql(source: "\n  query Clips($scope: ClipScope!, $kind: ClipKind, $book: Int, $after: String) {\n    clipsPage(scope: $scope, kind: $kind, book: $book, after: $after) {\n      clips {\n        ...ClipFields\n      }\n      nextCursor\n    }\n    clipAllowance {\n      ...ClipAllowanceFields\n    }\n  }\n"): typeof import('./graphql').ClipsDocument;
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
@@ -1182,7 +1198,7 @@ export function graphql(source: "\n  query ListenRoom($code: String!) {\n    lis
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
-export function graphql(source: "\n  query Playlist($id: Int!) {\n    playlist(id: $id) {\n      ...PlaylistCard\n      tracks {\n        ...MusicTrack\n      }\n    }\n  }\n"): typeof import('./graphql').PlaylistDocument;
+export function graphql(source: "\n  query Playlist($id: Int!) {\n    playlist(id: $id) {\n      ...PlaylistCard\n      trackEntries {\n        id\n        track {\n          ...MusicTrack\n        }\n      }\n    }\n  }\n"): typeof import('./graphql').PlaylistDocument;
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
@@ -1191,6 +1207,10 @@ export function graphql(source: "\n  mutation UpdatePlaylist($id: Int!, $input: 
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
 export function graphql(source: "\n  mutation DeletePlaylist($id: Int!) {\n    deletePlaylist(id: $id)\n  }\n"): typeof import('./graphql').DeletePlaylistDocument;
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(source: "\n  mutation RemovePlaylistTrack($id: Int!, $entryId: Int!) {\n    removePlaylistTrack(id: $id, entryId: $entryId)\n  }\n"): typeof import('./graphql').RemovePlaylistTrackDocument;
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
@@ -1259,14 +1279,6 @@ export function graphql(source: "\n  mutation FinishPasskeyRegistration($challen
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
 export function graphql(source: "\n  mutation DeletePasskey($id: Int!) {\n    deletePasskey(id: $id) {\n      id\n    }\n  }\n"): typeof import('./graphql').DeletePasskeyDocument;
-/**
- * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
- */
-export function graphql(source: "\n  query LinkedAccounts {\n    linkedAccounts {\n      extension\n      extensionName\n      identity\n      linkedAt\n    }\n  }\n"): typeof import('./graphql').LinkedAccountsDocument;
-/**
- * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
- */
-export function graphql(source: "\n  mutation UnlinkAccount($extension: String!) {\n    unlinkAccount(extension: $extension)\n  }\n"): typeof import('./graphql').UnlinkAccountDocument;
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */

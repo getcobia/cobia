@@ -157,7 +157,7 @@ function bufferedAhead(v: HTMLVideoElement) {
   return 0
 }
 
-export function canControl(room: RoomState, you: number | null) {
+export function canControl(room: Pick<RoomState, 'settings' | 'members' | 'host'>, you: number | null) {
   if (room.settings.control === 'everyone') return true
   const hostHere = room.members.some((m) => m.userId === room.host.id)
   return !hostHere || room.members.some((m) => m.id === you && m.userId === room.host.id)
@@ -285,7 +285,6 @@ export class SyncClient {
       for (let i = 0; i < 6; i++) setTimeout(ping, i * 120)
       clearInterval(this.pingTimer)
       this.pingTimer = setInterval(ping, 4000)
-      this.set({ connected: true })
     }
     ws.onmessage = (m) => {
       if (this.ws === ws) this.receive(JSON.parse(m.data as string))
@@ -321,7 +320,9 @@ export class SyncClient {
   }
 
   private send(m: Outgoing) {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m))
+    if (this.ws?.readyState !== WebSocket.OPEN) return false
+    this.ws.send(JSON.stringify(m))
+    return true
   }
 
   private ping() {
@@ -344,7 +345,7 @@ export class SyncClient {
         this.set({ you: m.you as number })
         break
       case 'state':
-        this.set({ room: m as unknown as RoomState })
+        this.set({ room: m as unknown as RoomState, connected: true })
         this.tick()
         break
       case 'ended':
@@ -381,26 +382,35 @@ export class SyncClient {
     this.tick()
   }
 
+  private sendPlayback(command: Outgoing) {
+    const { connected, room, you } = this.snap
+    return connected && !!room && canControl(room, you) && this.send(command)
+  }
+
   play(position: number) {
-    this.send({ type: 'play', position })
+    if (!this.sendPlayback({ type: 'play', position })) return false
     // The server starts everyone a moment from now; so do we.
     this.predict({ paused: false, running: true, position, at: this.now() + 150 })
+    return true
   }
 
   pause(position: number) {
-    this.send({ type: 'pause', position })
+    if (!this.sendPlayback({ type: 'pause', position })) return false
     this.predict({ paused: true, running: false, position })
+    return true
   }
 
   seek(position: number) {
-    this.send({ type: 'seek', position })
+    if (!this.sendPlayback({ type: 'seek', position })) return false
     this.predict({ running: false, position })
+    return true
   }
 
   setRate(rate: number) {
     const room = this.snap.room
-    this.send({ type: 'rate', rate })
+    if (!this.sendPlayback({ type: 'rate', rate })) return false
     if (room) this.predict({ position: positionAt(room.clock, this.now()), rate })
+    return true
   }
 
   setTracks(tracks: SharedTracks) {

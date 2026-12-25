@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use std::path::Path;
 use std::sync::Arc;
 
 use async_graphql::{ComplexObject, Context, Enum, InputObject, MaybeUndefined, Object, SimpleObject};
@@ -843,6 +844,7 @@ pub enum Confidence {
 }
 
 #[derive(SimpleObject)]
+#[graphql(complex)]
 pub struct RenameSuggestion {
     id: i64,
     library: String,
@@ -854,6 +856,25 @@ pub struct RenameSuggestion {
     dst: String,
     reason: String,
     confidence: Confidence,
+}
+
+#[derive(SimpleObject)]
+struct RenameCompanion {
+    src: String,
+    dst: String,
+}
+
+#[ComplexObject]
+impl RenameSuggestion {
+    async fn companions(&self) -> Vec<RenameCompanion> {
+        renames::sidecar_moves(Path::new(&self.src), Path::new(&self.dst))
+            .into_iter()
+            .map(|(src, dst)| RenameCompanion {
+                src: src.to_string_lossy().into_owned(),
+                dst: dst.to_string_lossy().into_owned(),
+            })
+            .collect()
+    }
 }
 
 #[derive(SimpleObject)]
@@ -900,6 +921,9 @@ pub struct Request {
     aired: Option<i64>,
 }
 
+#[cfg(test)]
+mod request_history_tests;
+
 async fn requests(ctx: &Context<'_>, id: Option<i64>) -> ApiResult<Vec<Request>> {
     let (state, user) = (ctx.state(), ctx.user()?);
     let access = ctx.access()?;
@@ -925,7 +949,14 @@ async fn requests(ctx: &Context<'_>, id: Option<i64>) -> ApiResult<Vec<Request>>
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT r.id, r.user_id, r.provider, r.provider_id, r.title, r.year, r.poster, r.overview, r.library, r.state,
                 r.series_id, r.note, r.created_at, r.decided_at, r.kind
-         FROM requests r WHERE (?1 OR r.user_id = ?2) AND (?3 IS NULL OR r.id = ?3) ORDER BY r.created_at DESC LIMIT 300",
+         FROM requests r
+         WHERE (?1 OR r.user_id = ?2)
+           AND (r.id = ?3 OR (?3 IS NULL AND (r.state = 'pending' OR r.id IN (
+               SELECT id FROM requests
+               WHERE (?1 OR user_id = ?2) AND state != 'pending'
+               ORDER BY created_at DESC, id DESC LIMIT 300
+           ))))
+         ORDER BY r.created_at DESC, r.id DESC",
     )
     .bind(user.permissions.manage_requests)
     .bind(user.id)
@@ -1024,6 +1055,9 @@ pub struct NewRequest {
     pub note: Option<String>,
 }
 
+#[cfg(test)]
+mod request_auto_approval_tests;
+
 /// Asks for a title as `user`, with their permissions and limits. Returns the request's ID.
 pub(crate) async fn create_request(state: &Arc<AppState>, user: &User, input: NewRequest) -> ApiResult<i64> {
     let perms = &user.permissions;
@@ -1098,31 +1132,41 @@ pub(crate) async fn create_request(state: &Arc<AppState>, user: &User, input: Ne
     if auto_movie.is_some() {
         state.automation.wake();
         state.events.send(Event::RequestDecided { request_id: id, approved: true });
-    } else if perms.auto_approve {
-        approve(state, id, None, None).await?;
-    } else {
-        let managers = notifications::everyone_who(state, |p| p.manage_requests).await;
-        let managers: Vec<i64> = managers.into_iter().filter(|&m| m != user.id).collect();
-
-        notifications::send(
-            state,
-            &managers,
-            notifications::New {
-                kind: "request",
-                title: format!("{} requested {}", user.username, input.name),
-                body: input
-                    .note
-                    .clone()
-                    .filter(|n| !n.trim().is_empty())
-                    .or_else(|| Some(format!("For {}.", input.library))),
-                image: input.poster.clone(),
-                link: Some("/requests".into()),
-                actor_id: Some(user.id),
-                ..Default::default()
-            },
-        )
-        .await;
+        return Ok(id);
     }
+
+    if perms.auto_approve {
+        let Err(error) = approve(state, id, None, None).await else { return Ok(id) };
+        let status: Option<String> =
+            sqlx::query_scalar("SELECT state FROM requests WHERE id = ?").bind(id).fetch_optional(&state.db).await?;
+        match status.as_deref() {
+            Some("pending") => tracing::warn!("auto-approval failed for request {id}: {}", error.message),
+            Some(_) => return Ok(id),
+            None => return Err(error),
+        }
+    }
+
+    let managers = notifications::everyone_who(state, |p| p.manage_requests).await;
+    let managers: Vec<i64> = managers.into_iter().filter(|&m| m != user.id).collect();
+
+    notifications::send(
+        state,
+        &managers,
+        notifications::New {
+            kind: "request",
+            title: format!("{} requested {}", user.username, input.name),
+            body: input
+                .note
+                .clone()
+                .filter(|n| !n.trim().is_empty())
+                .or_else(|| Some(format!("For {}.", input.library))),
+            image: input.poster.clone(),
+            link: Some("/requests".into()),
+            actor_id: Some(user.id),
+            ..Default::default()
+        },
+    )
+    .await;
 
     Ok(id)
 }
@@ -1132,6 +1176,9 @@ fn library_provider(state: &AppState, library: &str) -> ApiResult<Provider> {
         || ApiError::bad_request(format!("{library} doesn't use AniList or TMDB, so there's nothing to search")),
     )
 }
+
+#[cfg(test)]
+mod request_library_tests;
 
 async fn approve(state: &Arc<AppState>, id: i64, admin: Option<i64>, library: Option<String>) -> ApiResult<()> {
     let (provider, provider_id, title, year, poster, overview, req_library, kind, status, approval_token): (
@@ -1218,7 +1265,8 @@ async fn decide_approval(
     library: Option<&str>,
 ) -> ApiResult<()> {
     let result = sqlx::query(
-        "UPDATE requests SET state = 'approved', series_id = ?, library = COALESCE(?, library), decided_at = ?, decided_by = ?
+        "UPDATE requests SET state = 'approved', series_id = ?1,
+             library = COALESCE(?2, (SELECT library FROM series WHERE id = ?1), library), decided_at = ?3, decided_by = ?4
          WHERE id = ? AND state = 'pending'",
     )
     .bind(series_id)
@@ -1397,6 +1445,12 @@ async fn load_wanted(ctx: &Context<'_>, offset: i64) -> ApiResult<WantedPage> {
     Ok(WantedPage { episodes, previous_offset, next_offset })
 }
 
+#[derive(SimpleObject)]
+pub struct SeriesOptions {
+    profiles: Vec<String>,
+    sources: Vec<String>,
+}
+
 #[derive(Default)]
 pub struct AutomationQuery;
 
@@ -1562,6 +1616,16 @@ impl AutomationQuery {
             Err(e) if e.status == axum::http::StatusCode::NOT_FOUND => Ok(None),
             Err(e) => Err(e),
         }
+    }
+
+    /// Configured profile and source names for people who manage shows.
+    async fn series_options(&self, ctx: &Context<'_>) -> ApiResult<SeriesOptions> {
+        ctx.allowed(|p| p.manage_shows)?;
+        let config = ctx.state().config.current();
+        Ok(SeriesOptions {
+            profiles: config.profiles.iter().map(|p| p.name.clone()).collect(),
+            sources: config.sources.iter().map(|s| s.name.clone()).collect(),
+        })
     }
 
     #[graphql(complexity = "super::schema::SLOW + child_complexity")]

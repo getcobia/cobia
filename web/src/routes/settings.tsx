@@ -16,7 +16,6 @@ import {
   Heart,
   KeyRound,
   Library,
-  Link2,
   type LucideIcon,
   Palette,
   Plus,
@@ -44,9 +43,10 @@ import { ExtensionSections, NotificationChannels } from '../components/Extension
 import { ExtensionPage, InstalledExtensions, useInstalledExtensions } from '../components/ManageExtensions'
 import { AppPasswords, MusicSettings } from '../components/MusicSettings'
 import { Card, Row, useSave, useSettings } from '../components/SettingsKit'
+import { LinkedAccounts } from '../components/LinkedAccounts'
 import { Link } from '../components/Link'
 import { Squircle } from '../components/Squircle'
-import { Button, Dialog as SharedDialog, Field, IconButton, Input, Segmented, Select, Tip, Toggle } from '../components/ui'
+import { Button, CsvInput, Dialog as SharedDialog, Field, IconButton, Input, Segmented, Select, Tip, Toggle } from '../components/ui'
 import { graphql } from '../gql'
 import { type ConfigLibrary, type Provider, type Settings, request } from '../lib/api'
 import { setThemeSongs, useThemeSongs } from '../lib/themeSongs'
@@ -141,23 +141,6 @@ const DeletePasskey = graphql(`
   }
 `)
 
-const LinkedAccountsQuery = graphql(`
-  query LinkedAccounts {
-    linkedAccounts {
-      extension
-      extensionName
-      identity
-      linkedAt
-    }
-  }
-`)
-
-const UnlinkAccount = graphql(`
-  mutation UnlinkAccount($extension: String!) {
-    unlinkAccount(extension: $extension)
-  }
-`)
-
 const ChangePassword = graphql(`
   mutation ChangePassword($current: String!, $new: String!) {
     changePassword(current: $current, new: $new)
@@ -208,8 +191,9 @@ const serverPart = ({ network, log, scan, metadata, subtitles, transcode, signIn
 const SMTP_PORTS = { STARTTLS: 587, TLS: 465, NONE: 25 }
 import { useEmailOn, useMe, useStatus } from '../lib/hooks'
 import { notifyEnabled, setNotify } from '../lib/notify'
+import { folderName, replaceRoot } from '../lib/paths'
 import { useTitle } from '../lib/title'
-import { createCredential } from '../lib/webauthn'
+import { createCredential, passkeyUnavailable } from '../lib/webauthn'
 
 type Tab = 'libraries' | 'server' | 'clips' | 'music' | 'downloads' | 'sources' | 'profiles' | 'automation' | 'renames' | 'users' | 'account' | 'appearance' | 'file' | 'skipped' | 'extensions' | 'extension' | 'credits'
 
@@ -494,7 +478,7 @@ function LibraryDialog({ library, onClose, onSaved }: { library: ConfigLibrary |
             start={path}
             onPick={(p) => {
               setPath(p)
-              if (!name) setName(p.split('/').filter(Boolean).pop() ?? '')
+              if (!name) setName(folderName(p))
             }}
           />
         )}
@@ -573,7 +557,7 @@ function FolderPicker({ start, onPick }: { start: string; onPick: (p: string) =>
     retry: false,
   })
   const loading = path !== at || isFetching
-  const pretty = (p: string) => (data?.home && p.startsWith(data.home) ? `~${p.slice(data.home.length)}` : p)
+  const pretty = (p: string) => replaceRoot(p, data?.home, '~')
   const pick = (p: string) => {
     onPick(pretty(p))
   }
@@ -690,26 +674,19 @@ function Server() {
         </div>
         <div className="mt-4">
           <Field label="Allowed origins (CORS)" hint="Comma-separated, or *">
-            <Input
-              value={draft.network.cors.join(', ')}
+            <CsvInput
+              value={draft.network.cors}
               placeholder="https://example.com"
-              onChange={(e) =>
-                set((c) => void (c.network.cors = e.target.value.split(',').map((s) => s.trim()).filter(Boolean)))
-              }
+              onChange={(items) => set((c) => void (c.network.cors = items))}
             />
           </Field>
         </div>
         <div className="mt-4">
           <Field label="Trusted proxies" hint="Reverse proxies not on this machine, comma-separated">
-            <Input
-              value={draft.network.trustedProxies.join(', ')}
+            <CsvInput
+              value={draft.network.trustedProxies}
               placeholder="172.16.0.0/12"
-              onChange={(e) =>
-                set(
-                  (c) =>
-                    void (c.network.trustedProxies = e.target.value.split(',').map((s) => s.trim()).filter(Boolean)),
-                )
-              }
+              onChange={(items) => set((c) => void (c.network.trustedProxies = items))}
             />
           </Field>
         </div>
@@ -1031,6 +1008,7 @@ function Account() {
   const { data: keys } = useQuery({ queryKey: ['passkeys'], queryFn: async () => (await request(PasskeysQuery)).viewer?.passkeys ?? [] })
   const [name, setName] = useState('')
   const [keyError, setKeyError] = useState<string | null>(null)
+  const unavailable = passkeyUnavailable()
   const addKey = useMutation({
     mutationFn: async () => {
       const { challenge, options } = (await request(StartRegistration, { name: name || null })).startPasskeyRegistration
@@ -1088,12 +1066,13 @@ function Account() {
         </div>
         <div className="flex gap-2">
           <div className="flex-1">
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name, e.g. YubiKey" />
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name, e.g. YubiKey" disabled={!!unavailable} />
           </div>
-          <Button variant="primary" onClick={() => addKey.mutate()} disabled={addKey.isPending}>
+          <Button variant="primary" onClick={() => addKey.mutate()} disabled={addKey.isPending || !!unavailable}>
             Add passkey
           </Button>
         </div>
+        {unavailable && <p className="mt-2 text-sm text-ink-3">{unavailable}</p>}
         {keyError && <p className="mt-2 text-sm text-danger">{keyError}</p>}
       </Card>
 
@@ -1124,38 +1103,6 @@ function Account() {
       <LinkedAccounts />
       <ExtensionSections />
     </>
-  )
-}
-
-function LinkedAccounts() {
-  const qc = useQueryClient()
-  const { data } = useQuery({ queryKey: ['linked-accounts'], queryFn: async () => (await request(LinkedAccountsQuery)).linkedAccounts })
-  const unlink = useMutation({
-    mutationFn: (extension: string) => request(UnlinkAccount, { extension }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['linked-accounts'] }),
-  })
-  if (!data?.length) return null
-  const date = (s: number) => new Date(s * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' })
-
-  return (
-    <Card title="Linked accounts" description="Accounts elsewhere that extensions connected to yours.">
-      <div className="-mx-2 space-y-0.5">
-        {data.map((a) => (
-          <div key={a.extension} className="flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-hover">
-            <Link2 className="size-4 text-ink-3" />
-            <div className="min-w-0 flex-1">
-              <p className="text-sm">{a.identity}</p>
-              <p className="text-xs text-ink-3">
-                {a.extensionName}, linked {date(a.linkedAt)}
-              </p>
-            </div>
-            <Button variant="plain" disabled={unlink.isPending} onClick={() => unlink.mutate(a.extension)}>
-              Unlink
-            </Button>
-          </div>
-        ))}
-      </div>
-    </Card>
   )
 }
 
@@ -1280,7 +1227,7 @@ function Skipped() {
                 <li key={s.path} className="text-xs text-ink-3">
                   <Tip label={s.path} className="block truncate">
                     <span className="text-ink-2">{s.library}</span>
-                    {s.path.slice((roots.get(s.library) ?? '').length)}
+                    {replaceRoot(s.path, roots.get(s.library), '')}
                   </Tip>
                 </li>
               ))}

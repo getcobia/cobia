@@ -11,6 +11,8 @@ import {
   RotateCw,
   Maximize,
   Minimize,
+  Minus,
+  Plus,
   Pause,
   Play,
   Scissors,
@@ -26,7 +28,7 @@ import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef
 import { clock, language } from '@cobia/shared/format'
 import { Shortcuts } from '../components/Shell'
 import { Squircle } from '../components/Squircle'
-import { MenuItem, Panel, Popover, Segmented, Spinner, useTip } from '../components/ui'
+import { IconButton, MenuItem, Panel, Popover, Segmented, Spinner, useTip } from '../components/ui'
 import { toast, toastError } from '../components/feedback'
 import { graphql } from '../gql'
 import { type Chapter, type Clip, type Playback, request } from '../lib/api'
@@ -34,24 +36,24 @@ import { fetchClip } from '../lib/clips'
 import type { SeriesGlimpse } from '../components/SeriesPanel'
 import { airs, episodeCode } from '../lib/downloads'
 import { useCanClip, useMe } from '../lib/hooks'
+import { defaultAudio, defaultSubtitle, pref } from './preferences'
 import { ClipEditor } from './ClipEditor'
 import { FAILED, type Failure, type Frames, StreamEngine, directVideo, forgetFailure, plan, rememberFailure, videoKind } from './engine'
 import { type RoomContext, RoomButton, RoomNotices, TapToJoin, controlledBy, useRoomSnapshot } from './Room'
+import { loadSubtitle } from './loadSubtitle'
 import { SubtitleRenderer } from './subtitles'
 import {
-  type AudioChoice,
-  type SubtitleChoice,
   audioChoice,
   canControl,
   pickShared,
   roomAudio,
   roomSubtitle,
-  sameAudio,
-  sameSubtitle,
   showable,
   subtitleChoice,
 } from './sync'
 import { Link } from '../components/Link'
+import { PictureInPicture, canPopOut } from './pip'
+import { restoreMediaSession } from '../music/player'
 
 type Quality = 'auto' | 1080 | 720 | 480
 
@@ -66,52 +68,12 @@ function skipLabel(title: string) {
   return 'Skip preview'
 }
 
-export const pref = {
-  get: (k: string) => (typeof localStorage === 'undefined' ? null : localStorage.getItem(`cobia.${k}`)),
-  set: (k: string, v: string) => localStorage.setItem(`cobia.${k}`, v),
-}
-
-function readChoice<T>(k: string): T | 'off' | null {
-  const v = pref.get(k)
-  if (!v) return null
-  if (v === 'off') return v
-  try {
-    return JSON.parse(v) as T
-  } catch {
-    return null
-  }
-}
-
-/** The audio picked last for this show, or anywhere when it's new. */
-function defaultAudio(pb: Playback): number | null {
-  const choice = readChoice<AudioChoice>(`audio.${pb.title.id}`) ?? readChoice<AudioChoice>('audioTrack')
-  const lang = pref.get('audioLanguage')
-  const a =
-    (choice && choice !== 'off' && sameAudio(pb.media.audio, choice)) ||
-    (lang && pb.media.audio.find((t) => t.language === lang)) ||
-    pb.media.audio.find((t) => t.default)
-  return a?.index ?? null
-}
+export { pref } from './preferences'
 
 /** The quality picked last for this show, so a conversion that works carries on to the next episode. */
 function defaultQuality(pb: Playback): Quality {
   const q = Number(pref.get(`quality.${pb.title.id}`))
   return q === 1080 || q === 720 || q === 480 ? q : 'auto'
-}
-
-/** The subtitles picked last for this show, or anywhere when it's new. */
-function defaultSubtitle(pb: Playback): string | null {
-  const usable = pb.media.subtitles.filter(showable)
-  const choice = readChoice<SubtitleChoice>(`subtitles.${pb.title.id}`) ?? readChoice<SubtitleChoice>('subtitleTrack')
-  if (!usable.length || choice === 'off' || (!choice && pref.get('subtitles') === 'off')) return null
-  const lang = pref.get('subtitleLanguage')
-  return (
-    (choice && sameSubtitle(usable, choice)) ||
-    (lang && usable.find((s) => s.language === lang && !s.forced)?.id) ||
-    usable.find((s) => s.default)?.id ||
-    usable.find((s) => !s.forced)?.id ||
-    usable[0].id
-  )
 }
 
 function trackName(t: { title: string | null; language: string | null; codec: string }, fallback: string) {
@@ -235,7 +197,7 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
   const snap = useRoomSnapshot(room)
   const rs = snap?.room ?? null
   /** Whether we may play, pause, seek and change episodes. */
-  const controls = !room || (!!rs && canControl(rs, snap!.you))
+  const controls = !room || (!!snap?.connected && !!rs && canControl(rs, snap.you))
   const controller = controlledBy(rs, snap?.you ?? null)
   const signedIn = !room || room.info.signedIn
 
@@ -255,7 +217,9 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
   const [idle, setIdle] = useState(false)
   // undefined until the initial tracks are picked, so the stream is built once.
   const [audioIndex, setAudioIndex] = useState<number | null | undefined>(undefined)
+  const [delay, setDelay] = useState(0)
   const [subtitle, setSubtitle] = useState<string | null>(null)
+  const [selection, selectSubtitle] = useState<{ id: string | null; rememberFor?: number }>({ id: null })
   // In a room: whether we picked our own tracks rather than the room's, and
   // whether picking changes them for everyone or just us.
   const [ownAudio, setOwnAudio] = useState(false)
@@ -308,7 +272,7 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
   useEffect(() => {
     if (!pb || room) return
     setAudioIndex(defaultAudio(pb))
-    setSubtitle(defaultSubtitle(pb))
+    selectSubtitle({ id: defaultSubtitle(pb) })
   }, [pb, room])
 
   useEffect(() => {
@@ -335,8 +299,12 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
   useEffect(() => {
     if (!hasShared) return
     if (!ownAudio) setAudioIndex(sharedAudio ?? null)
-    if (!ownSubtitle) setSubtitle(sharedSubtitle ?? null)
-  }, [hasShared, sharedAudio, sharedSubtitle, ownAudio, ownSubtitle])
+  }, [hasShared, sharedAudio, ownAudio])
+  useEffect(() => {
+    if (!hasShared || ownSubtitle) return
+    const id = sharedSubtitle ?? null
+    selectSubtitle((previous) => previous.id === id ? previous : { id })
+  }, [hasShared, sharedSubtitle, ownSubtitle])
 
   /** Changes the room's tracks for everyone. */
   const shareTracks = (change: { audio?: number | null; subtitle?: string | null }) => {
@@ -370,15 +338,7 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
     }
   }
   const chooseSubtitle = (id: string | null) => {
-    setSubtitle(id)
-    pref.set('subtitles', id ? 'on' : 'off')
-    const track = id ? pb?.media.subtitles.find((s) => s.id === id) : null
-    if (track?.language) pref.set('subtitleLanguage', track.language)
-    if (pb) {
-      const choice = track ? JSON.stringify(subtitleChoice(track)) : 'off'
-      pref.set(`subtitles.${pb.title.id}`, choice)
-      if (track) pref.set('subtitleTrack', choice)
-    }
+    selectSubtitle({ id, rememberFor: pb?.title.id })
     if (room) {
       setOwnSubtitle(scope === 'me')
       if (scope === 'everyone') shareTracks({ subtitle: id })
@@ -437,12 +397,33 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
     const fonts = pb.media.fonts.map((f) => `${base}/fonts/${f.index}`)
     const r = new SubtitleRenderer(video, base, fonts)
     subs.current = r
-    return () => r.destroy()
+    setSubtitle(null)
+    return () => {
+      subs.current = null
+      r.destroy()
+    }
   }, [pb, apiBase])
 
+  useEffect(() => setDelay(0), [mediaId])
+
   useEffect(() => {
-    void subs.current?.show(subtitle).catch((e) => console.warn('subtitles', e))
-  }, [subtitle, pb])
+    subs.current?.setOffset(delay)
+  }, [delay, pb, apiBase])
+
+  useEffect(() => {
+    if (!subs.current || !pb) return
+    const { id, rememberFor } = selection
+    return loadSubtitle(subs.current, id, () => {
+      setSubtitle(id)
+      if (rememberFor !== pb.title.id) return
+      pref.set('subtitles', id ? 'on' : 'off')
+      const track = pb.media.subtitles.find((s) => s.id === id)
+      if (track?.language) pref.set('subtitleLanguage', track.language)
+      const choice = track ? JSON.stringify(subtitleChoice(track)) : 'off'
+      pref.set(`subtitles.${pb.title.id}`, choice)
+      if (track) pref.set('subtitleTrack', choice)
+    })
+  }, [selection, pb, apiBase])
 
   // Save progress regularly, when pausing, and when leaving.
   const save = useCallback(() => {
@@ -486,12 +467,9 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
       const v = videoRef.current
       if (!v) return
       if (room) {
-        const s = room.client.getSnapshot()
-        if (!s.room || !canControl(s.room, s.you)) return
-        const want = play ?? s.room.clock.paused
-        if (want) room.client.play(v.currentTime)
-        else room.client.pause(v.currentTime)
-        return want
+        const want = play ?? room.client.getSnapshot().room?.clock.paused
+        const sent = want ? room.client.play(v.currentTime) : room.client.pause(v.currentTime)
+        return sent ? want : undefined
       }
       const want = play ?? v.paused
       if (want) void v.play()
@@ -506,11 +484,7 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
       const v = videoRef.current
       if (!v) return false
       const to = Math.max(0, Math.min(duration || Infinity, t))
-      if (room) {
-        const s = room.client.getSnapshot()
-        if (!s.room || !canControl(s.room, s.you)) return false
-        room.client.seek(to)
-      }
+      if (room && !room.client.seek(to)) return false
       v.currentTime = to
       setTime(to)
       poke()
@@ -526,19 +500,33 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
     },
     [seek, flash],
   )
+  const pip = useMemo(() => new PictureInPicture(), [])
+  const [popup, setPopup] = useState<Window | null>(null)
+  const shortcut = useRef<((e: KeyboardEvent) => void) | null>(null)
+  useEffect(() => () => pip.close(), [pip])
   const togglePip = useCallback(() => {
     const v = videoRef.current
-    if (!v || !document.pictureInPictureEnabled) return
-    if (document.pictureInPictureElement) void document.exitPictureInPicture()
-    else void v.requestPictureInPicture().catch(() => {})
-  }, [])
+    if (v) void pip.toggle(v, setPopup).catch(toastError)
+  }, [pip])
+  useEffect(() => {
+    if (!popup) return
+    const click = () => togglePlay()
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') pip.close()
+      else if ([' ', 'k', 'j', 'l', 'm', 'c', 'p', 'arrowleft', 'arrowright', 'arrowup', 'arrowdown'].includes(e.key.toLowerCase())) shortcut.current?.(e)
+    }
+    popup.addEventListener('click', click)
+    popup.addEventListener('keydown', key)
+    return () => {
+      popup.removeEventListener('click', click)
+      popup.removeEventListener('keydown', key)
+    }
+  }, [popup, pip, togglePlay])
   const changeRate = useCallback(
     (r: number) => {
       const next = Math.max(0.25, Math.min(3, Math.round(r * 100) / 100))
       if (room) {
-        const s = room.client.getSnapshot()
-        if (!s.room || !canControl(s.room, s.you)) return
-        room.client.setRate(next)
+        if (!room.client.setRate(next)) return
       } else {
         setRate(next)
         pref.set('rate', String(next))
@@ -672,7 +660,12 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (help || clipping || e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey || e.altKey) return
+      const typing =
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
+      if (help || clipping || typing || e.metaKey || e.ctrlKey || e.altKey) return
       const v = videoRef.current
       if (!v) return
       const k = e.key.toLowerCase()
@@ -705,21 +698,25 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
       else if (k === 'x' && canClip) (handled(), startClip())
       else if (e.key === 'S' && canClip) (handled(), void takeScreenshot())
       else if (k === 'f') (handled(), toggleFullscreen())
-      else if (k === 'n' && pb?.next) (handled(), goTo(pb.next.id))
+      else if (k === 'n' && pb?.next && controls) (handled(), goTo(pb.next.id))
       else if (e.key === 's' && skippable) (handled(), seek(skippable.end))
       else if (k === 'c' && pb) {
         handled()
         const usable = pb.media.subtitles.filter(showable)
-        const i = usable.findIndex((s) => s.id === subtitle)
+        const i = usable.findIndex((s) => s.id === selection.id)
         chooseSubtitle(i + 1 < usable.length ? usable[i + 1].id : null)
       } else if (k === 'escape' && !document.fullscreenElement) back()
       else if (/^[0-9]$/.test(k) && duration) (handled(), seek((duration * Number(k)) / 10))
     }
+    shortcut.current = onKey
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => {
+      shortcut.current = null
+      window.removeEventListener('keydown', onKey)
+    }
     // chooseSubtitle is rebuilt every render; what it reads is listed here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [help, clipping, canClip, takeScreenshot, togglePlay, seek, seekBy, flash, changeRate, togglePip, toggleFullscreen, goTo, back, pb, skippable, subtitle, duration, poke, scope, shared?.audio, shared?.subtitle])
+  }, [help, clipping, canClip, controls, takeScreenshot, togglePlay, seek, seekBy, flash, changeRate, togglePip, toggleFullscreen, goTo, back, pb, skippable, selection, duration, poke, scope, shared?.audio, shared?.subtitle])
 
   // In a room, the room sets the pace (and bends it a little to keep us in step).
   const shownRate = room ? (rs?.clock.rate ?? 1) : rate
@@ -749,13 +746,14 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
     set('seekbackward', (d) => seekBy(-(d.seekOffset ?? 10)))
     set('seekforward', (d) => seekBy(d.seekOffset ?? 10))
     set('seekto', (d) => d.seekTime != null && seek(d.seekTime))
-    set('nexttrack', pb.next ? () => goTo(pb.next!.id) : null)
-    set('previoustrack', pb.previous ? () => goTo(pb.previous!.id) : null)
+    set('nexttrack', pb.next && controls ? () => goTo(pb.next!.id) : null)
+    set('previoustrack', pb.previous && controls ? () => goTo(pb.previous!.id) : null)
     return () => {
       for (const a of ['play', 'pause', 'seekbackward', 'seekforward', 'seekto', 'nexttrack', 'previoustrack'] as const) set(a, null)
+      restoreMediaSession()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pb, seek, seekBy, goTo, setPlayback])
+  }, [pb, controls, seek, seekBy, goTo, setPlayback])
   useEffect(() => {
     if (!duration || !('mediaSession' in navigator) || !navigator.mediaSession.setPositionState) return
     try {
@@ -775,6 +773,7 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
   // Touch: tap shows or hides the controls; double-tap a side to skip.
   const lastTap = useRef<{ t: number; x: number } | null>(null)
   const tapTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(tapTimer.current), [])
   const onTouchTap = (x: number, width: number) => {
     const now = Date.now()
     const prev = lastTap.current
@@ -851,50 +850,51 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
       className={`fixed inset-0 bg-media-shade select-none ${showChrome || clipping ? '' : 'cursor-none'}`}
     >
       <Ambilight video={videoRef} />
-      <video
-        ref={videoRef}
-        className={
-          clipping && room
-            ? 'absolute top-5 right-5 z-30 aspect-video w-64 rounded-xl bg-media-shade object-cover shadow-[0_0_0_1px_color-mix(in_srgb,var(--color-media-ink)_12%,transparent),0_12px_32px_color-mix(in_srgb,var(--color-media-shade)_60%,transparent)] transition-all duration-300 md:w-80'
-            : 'recede absolute inset-0 size-full'
-        }
-        data-receded={rested || undefined}
-        playsInline
-        onClick={(e) => {
-          if (pointerType.current === 'touch') onTouchTap(e.nativeEvent.offsetX, e.currentTarget.clientWidth)
-          else {
-            const on = togglePlay()
-            if (on !== undefined) flash({ kind: on ? 'play' : 'pause' })
+      <div>
+        <video
+          ref={videoRef}
+          className={
+            clipping && room
+              ? 'absolute top-5 right-5 z-30 aspect-video w-64 rounded-xl bg-media-shade object-cover shadow-[0_0_0_1px_color-mix(in_srgb,var(--color-media-ink)_12%,transparent),0_12px_32px_color-mix(in_srgb,var(--color-media-shade)_60%,transparent)] transition-all duration-300 md:w-80'
+              : 'recede absolute inset-0 size-full'
           }
-        }}
-        onDoubleClick={() => pointerType.current !== 'touch' && toggleFullscreen()}
-        onPlay={() => (setPlaying(true), setEnded(false), setCountdown(null))}
-        onPause={() => (setPlaying(false), save())}
-        onWaiting={() => {
-          // Some files end a little short of their stated length, and the browser waits there instead of ending.
-          if (engine.current?.exhausted()) (setEnded(true), save())
-          else setWaiting(true)
-        }}
-        onPlaying={() => (setWaiting(false), setStarted(true))}
-        onCanPlay={() => (setWaiting(false), setStarted(true))}
-        onStalled={() => engine.current?.recover()}
-        onEnded={() => (setEnded(true), save())}
-        onSeeking={() => {
-          // A paused video doesn't play again on seeking back, so ending has to be undone here.
-          setEnded(false)
-        }}
-        onRateChange={(e) => !room && setRate(e.currentTarget.playbackRate)}
-        onTimeUpdate={(e) => {
-          const v = e.currentTarget
-          setTime(v.currentTime)
-          // Seeking to the end while paused doesn't always fire "ended".
-          if (v.ended) setEnded(true)
-          const b = v.buffered
-          const r: [number, number][] = []
-          for (let i = 0; i < b.length; i++) r.push([b.start(i), b.end(i)])
-          setBuffered(r)
-        }}
-      />
+          data-receded={rested || undefined}
+          playsInline
+          onClick={(e) => {
+            if (pointerType.current === 'touch') onTouchTap(e.nativeEvent.offsetX, e.currentTarget.clientWidth)
+            else {
+              const on = togglePlay()
+              if (on !== undefined) flash({ kind: on ? 'play' : 'pause' })
+            }
+          }}
+          onDoubleClick={() => pointerType.current !== 'touch' && toggleFullscreen()}
+          onPlay={() => (setPlaying(true), setEnded(false), setCountdown(null))}
+          onPause={() => (setPlaying(false), save())}
+          onWaiting={() => {
+            // Some files end a little short of their stated length, and the browser waits there instead of ending.
+            if (engine.current?.exhausted()) (setEnded(true), save())
+            else setWaiting(true)
+          }}
+          onPlaying={() => (setWaiting(false), setStarted(true))}
+          onCanPlay={() => (setWaiting(false), setStarted(true))}
+          onEnded={() => (setEnded(true), save())}
+          onSeeking={() => {
+            // A paused video doesn't play again on seeking back, so ending has to be undone here.
+            setEnded(false)
+          }}
+          onRateChange={(e) => !room && setRate(e.currentTarget.playbackRate)}
+          onTimeUpdate={(e) => {
+            const v = e.currentTarget
+            setTime(v.currentTime)
+            // Seeking to the end while paused doesn't always fire "ended".
+            if (v.ended) setEnded(true)
+            const b = v.buffered
+            const r: [number, number][] = []
+            for (let i = 0; i < b.length; i++) r.push([b.start(i), b.end(i)])
+            setBuffered(r)
+          }}
+        />
+      </div>
 
       {/* The still holds the frame until the video has one of its own; the one clicked grows into it. */}
       <img
@@ -1034,6 +1034,21 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
                       )}
                     </div>
                   )}
+                  {subtitle && (
+                    <div className="flex flex-wrap items-center gap-1 px-2 py-1 text-sm">
+                      <span className="mr-auto text-ink-2">Subtitle delay</span>
+                      <IconButton label="Show 100 ms earlier" onClick={() => setDelay((d) => d - 100)}>
+                        <Minus className="size-4" />
+                      </IconButton>
+                      <output className="min-w-16 text-center tabular-nums">{delay > 0 ? '+' : ''}{delay} ms</output>
+                      <IconButton label="Show 100 ms later" onClick={() => setDelay((d) => d + 100)}>
+                        <Plus className="size-4" />
+                      </IconButton>
+                      <button className="p-2 text-xs text-ink-2 hover:text-ink disabled:opacity-50" disabled={!delay} onClick={() => setDelay(0)}>
+                        Reset
+                      </button>
+                    </div>
+                  )}
                   <div className="flex gap-1">
                   <div className="min-w-0 flex-1">
                     <TrackHeading label="Audio" own={!!room && ownAudio} onFollow={() => setOwnAudio(false)} />
@@ -1151,7 +1166,7 @@ export function Player({ mediaId, room, editClip, startAt }: { mediaId: number; 
               <Users className="size-5" />
             </ChromeButton>
           )}
-          {typeof document !== 'undefined' && document.pictureInPictureEnabled && (
+          {canPopOut() && (
             <ChromeButton label="Picture in picture (p)" onClick={togglePip}>
               <PictureInPicture2 className="size-5" />
             </ChromeButton>

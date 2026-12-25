@@ -365,6 +365,11 @@ export type ClipKind =
   | 'QUOTE'
   | 'SCREENSHOT';
 
+export type ClipPage = {
+  clips: Array<Clip>;
+  nextCursor?: Maybe<Scalars['String']['output']>;
+};
+
 export type ClipPatch = {
   name?: InputMaybe<Scalars['String']['input']>;
   public?: InputMaybe<Scalars['Boolean']['input']>;
@@ -1311,6 +1316,7 @@ export type Mutation = {
   removeExtensionData: Scalars['Boolean']['output'];
   removeLibrary: Settings;
   removeNotificationChannel: Scalars['Boolean']['output'];
+  removePlaylistTrack: Scalars['Boolean']['output'];
   removeProfile: Settings;
   removeSeries: Scalars['Int']['output'];
   removeSource: Settings;
@@ -1735,6 +1741,12 @@ export type MutationRemoveLibraryArgs = {
 
 export type MutationRemoveNotificationChannelArgs = {
   extension: Scalars['String']['input'];
+};
+
+
+export type MutationRemovePlaylistTrackArgs = {
+  entryId: Scalars['Int']['input'];
+  id: Scalars['Int']['input'];
 };
 
 
@@ -2339,6 +2351,7 @@ export type Playlist = {
   owner: PlaylistOwner;
   public: Scalars['Boolean']['output'];
   trackCount: Scalars['Int']['output'];
+  trackEntries: Array<PlaylistTrack>;
   tracks: Array<Track>;
   updatedAt: Scalars['Int']['output'];
 };
@@ -2354,6 +2367,12 @@ export type PlaylistInput = {
 export type PlaylistOwner = {
   id: Scalars['Int']['output'];
   username: Scalars['String']['output'];
+};
+
+export type PlaylistTrack = {
+  /** Identifies one playlist occurrence, including when a track appears more than once. */
+  id: Scalars['Int']['output'];
+  track: Track;
 };
 
 export type PopularTitle = {
@@ -2427,6 +2446,8 @@ export type Query = {
   clipStorage: ClipStorage;
   /** `kind` only those of a kind, and `book` only quotes from that book. */
   clips: Array<Clip>;
+  /** A page of matching clips. Pass its next cursor as `after` to continue with the same filters. */
+  clipsPage: ClipPage;
   colorScheme?: Maybe<ColorScheme>;
   /** Built-ins, then published schemes, then your own. */
   colorSchemes: Array<ColorScheme>;
@@ -2482,6 +2503,8 @@ export type Query = {
   search: SearchResults;
   searchSubtitles: Array<SubtitleCandidate>;
   series?: Maybe<Series>;
+  /** Configured profile and source names for people who manage shows. */
+  seriesOptions: SeriesOptions;
   server: Server;
   serverAppearance: ServerAppearance;
   settings: Settings;
@@ -2569,6 +2592,14 @@ export type QueryClipArgs = {
 
 
 export type QueryClipsArgs = {
+  book?: InputMaybe<Scalars['Int']['input']>;
+  kind?: InputMaybe<ClipKind>;
+  scope?: ClipScope;
+};
+
+
+export type QueryClipsPageArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
   book?: InputMaybe<Scalars['Int']['input']>;
   kind?: InputMaybe<ClipKind>;
   scope?: ClipScope;
@@ -2834,7 +2865,13 @@ export type ReleaseInput = {
   title: Scalars['String']['input'];
 };
 
+export type RenameCompanion = {
+  dst: Scalars['String']['output'];
+  src: Scalars['String']['output'];
+};
+
 export type RenameSuggestion = {
+  companions: Array<RenameCompanion>;
   confidence: Confidence;
   dst: Scalars['String']['output'];
   id: Scalars['Int']['output'];
@@ -3076,6 +3113,11 @@ export type SeriesEpisode = {
   season: Scalars['Int']['output'];
   state: EpisodeState;
   video?: Maybe<Video>;
+};
+
+export type SeriesOptions = {
+  profiles: Array<Scalars['String']['output']>;
+  sources: Array<Scalars['String']['output']>;
 };
 
 export type SeriesPatch = {

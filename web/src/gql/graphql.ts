@@ -1103,7 +1103,7 @@ export type RemoveProfileMutation = { removeProfile: { raw: string } };
 export type RenameSuggestionsQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type RenameSuggestionsQuery = { renameSuggestions: Array<{ id: number, library: string, managed: boolean, root: string | null, src: string, dst: string, reason: string, confidence: Confidence }> };
+export type RenameSuggestionsQuery = { renameSuggestions: Array<{ id: number, library: string, managed: boolean, root: string | null, src: string, dst: string, reason: string, confidence: Confidence, companions: Array<{ src: string, dst: string }> }> };
 
 export type FileHistoryQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -1235,6 +1235,18 @@ export type RevokeInviteMutationVariables = Exact<{
 
 
 export type RevokeInviteMutation = { revokeInvite: boolean };
+
+export type LinkedAccountsQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type LinkedAccountsQuery = { linkedAccounts: Array<{ extension: string, extensionName: string, identity: string, linkedAt: number }> };
+
+export type UnlinkAccountMutationVariables = Exact<{
+  extension: string;
+}>;
+
+
+export type UnlinkAccountMutation = { unlinkAccount: boolean };
 
 export type SignInProfilesQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -1456,6 +1468,11 @@ export type RemoveSeriesMutationVariables = Exact<{
 
 export type RemoveSeriesMutation = { removeSeries: number };
 
+export type SeriesOptionsQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type SeriesOptionsQuery = { seriesOptions: { profiles: Array<string>, sources: Array<string> } };
+
 export type NamingPreviewQueryVariables = Exact<{
   id: number;
   file: string;
@@ -1613,6 +1630,8 @@ export type ClearNotificationsMutation = { deleteNotifications: { unread: number
 export type LibraryAlbumsQueryVariables = Exact<{
   library: string;
   sort: AlbumSort;
+  offset: number;
+  limit: number;
 }>;
 
 
@@ -1628,6 +1647,8 @@ export type LibraryArtistsQuery = { artists: Array<{ id: number, name: string, a
 export type LibrarySongsQueryVariables = Exact<{
   library: string;
   query: string;
+  offset: number;
+  limit: number;
 }>;
 
 
@@ -1879,10 +1900,11 @@ export type ClipsQueryVariables = Exact<{
   scope: ClipScope;
   kind?: ClipKind | null | undefined;
   book?: number | null | undefined;
+  after?: string | null | undefined;
 }>;
 
 
-export type ClipsQuery = { clips: Array<{ id: number, kind: ClipKind, screenshot: boolean, name: string, mine: boolean, canManage: boolean, start: number, end: number, audio: number | null, subtitles: string | null, state: ClipState, progress: number | null, error: string | null, bytes: number | null, width: number | null, height: number | null, fps: number | null, renderedAt: number | null, createdAt: number, sharedAt: number | null, public: boolean, link: string | null, linkLive: boolean, file: string, poster: string | null, owner: { id: number, username: string, avatar: string | null }, source: { name: string, kind: TitleKind, label: string | null, year: number | null, status: SourceStatus, video: { id: number } | null, title: { id: number } | null, book: { id: number, title: string, cover: string | null, coverTint: string | null } | null }, quote: { text: string, author: string | null } | null, quality: { height: number, halfRate: boolean }, recipients: Array<{ sharedAt: number, hidden: boolean, user: { id: number, username: string, avatar: string | null } }> }>, clipAllowance: { canClip: boolean, canLink: boolean, maxLength: number, bytes: number, rendered: number, storage: number, limit: number, customDefaultFont: boolean } };
+export type ClipsQuery = { clipsPage: { nextCursor: string | null, clips: Array<{ id: number, kind: ClipKind, screenshot: boolean, name: string, mine: boolean, canManage: boolean, start: number, end: number, audio: number | null, subtitles: string | null, state: ClipState, progress: number | null, error: string | null, bytes: number | null, width: number | null, height: number | null, fps: number | null, renderedAt: number | null, createdAt: number, sharedAt: number | null, public: boolean, link: string | null, linkLive: boolean, file: string, poster: string | null, owner: { id: number, username: string, avatar: string | null }, source: { name: string, kind: TitleKind, label: string | null, year: number | null, status: SourceStatus, video: { id: number } | null, title: { id: number } | null, book: { id: number, title: string, cover: string | null, coverTint: string | null } | null }, quote: { text: string, author: string | null } | null, quality: { height: number, halfRate: boolean }, recipients: Array<{ sharedAt: number, hidden: boolean, user: { id: number, username: string, avatar: string | null } }> }> }, clipAllowance: { canClip: boolean, canLink: boolean, maxLength: number, bytes: number, rendered: number, storage: number, limit: number, customDefaultFont: boolean } };
 
 export type RenderClipMutationVariables = Exact<{
   id: number;
@@ -2051,7 +2073,7 @@ export type PlaylistQueryVariables = Exact<{
 }>;
 
 
-export type PlaylistQuery = { playlist: { id: number, name: string, comment: string | null, public: boolean, mine: boolean, trackCount: number, duration: number, covers: Array<string>, tracks: Array<{ id: number, title: string, artist: string, album: string, albumId: number | null, albumArtist: string | null, library: string, disc: number | null, number: number | null, year: number | null, duration: number, codec: string, suffix: string, lossless: boolean, bitrate: number | null, sampleRate: number | null, bitDepth: number | null, channels: number | null, size: number, file: string, flac: string, cover: string | null, coverTint: string | null, starred: boolean, rating: number | null, playCount: number, artists: Array<{ id: number, name: string }>, gains: { trackGain: number | null, trackPeak: number | null, albumGain: number | null, albumPeak: number | null, pending: boolean } }>, owner: { id: number, username: string } } | null };
+export type PlaylistQuery = { playlist: { id: number, name: string, comment: string | null, public: boolean, mine: boolean, trackCount: number, duration: number, covers: Array<string>, trackEntries: Array<{ id: number, track: { id: number, title: string, artist: string, album: string, albumId: number | null, albumArtist: string | null, library: string, disc: number | null, number: number | null, year: number | null, duration: number, codec: string, suffix: string, lossless: boolean, bitrate: number | null, sampleRate: number | null, bitDepth: number | null, channels: number | null, size: number, file: string, flac: string, cover: string | null, coverTint: string | null, starred: boolean, rating: number | null, playCount: number, artists: Array<{ id: number, name: string }>, gains: { trackGain: number | null, trackPeak: number | null, albumGain: number | null, albumPeak: number | null, pending: boolean } } }>, owner: { id: number, username: string } } | null };
 
 export type UpdatePlaylistMutationVariables = Exact<{
   id: number;
@@ -2067,6 +2089,14 @@ export type DeletePlaylistMutationVariables = Exact<{
 
 
 export type DeletePlaylistMutation = { deletePlaylist: boolean };
+
+export type RemovePlaylistTrackMutationVariables = Exact<{
+  id: number;
+  entryId: number;
+}>;
+
+
+export type RemovePlaylistTrackMutation = { removePlaylistTrack: boolean };
 
 export type RequestsQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -2185,18 +2215,6 @@ export type DeletePasskeyMutationVariables = Exact<{
 
 
 export type DeletePasskeyMutation = { deletePasskey: Array<{ id: number }> };
-
-export type LinkedAccountsQueryVariables = Exact<{ [key: string]: never; }>;
-
-
-export type LinkedAccountsQuery = { linkedAccounts: Array<{ extension: string, extensionName: string, identity: string, linkedAt: number }> };
-
-export type UnlinkAccountMutationVariables = Exact<{
-  extension: string;
-}>;
-
-
-export type UnlinkAccountMutation = { unlinkAccount: boolean };
 
 export type ChangePasswordMutationVariables = Exact<{
   current: string;
@@ -4305,6 +4323,10 @@ export const RenameSuggestionsDocument = new TypedDocumentString(`
     dst
     reason
     confidence
+    companions {
+      src
+      dst
+    }
   }
 }
     `) as unknown as TypedDocumentString<RenameSuggestionsQuery, RenameSuggestionsQueryVariables>;
@@ -4771,6 +4793,21 @@ export const RevokeInviteDocument = new TypedDocumentString(`
   revokeInvite(id: $id)
 }
     `) as unknown as TypedDocumentString<RevokeInviteMutation, RevokeInviteMutationVariables>;
+export const LinkedAccountsDocument = new TypedDocumentString(`
+    query LinkedAccounts {
+  linkedAccounts {
+    extension
+    extensionName
+    identity
+    linkedAt
+  }
+}
+    `) as unknown as TypedDocumentString<LinkedAccountsQuery, LinkedAccountsQueryVariables>;
+export const UnlinkAccountDocument = new TypedDocumentString(`
+    mutation UnlinkAccount($extension: String!) {
+  unlinkAccount(extension: $extension)
+}
+    `) as unknown as TypedDocumentString<UnlinkAccountMutation, UnlinkAccountMutationVariables>;
 export const SignInProfilesDocument = new TypedDocumentString(`
     query SignInProfiles {
   signInProfiles {
@@ -5435,6 +5472,14 @@ export const RemoveSeriesDocument = new TypedDocumentString(`
   removeSeries(id: $id)
 }
     `) as unknown as TypedDocumentString<RemoveSeriesMutation, RemoveSeriesMutationVariables>;
+export const SeriesOptionsDocument = new TypedDocumentString(`
+    query SeriesOptions {
+  seriesOptions {
+    profiles
+    sources
+  }
+}
+    `) as unknown as TypedDocumentString<SeriesOptionsQuery, SeriesOptionsQueryVariables>;
 export const NamingPreviewDocument = new TypedDocumentString(`
     query NamingPreview($id: Int!, $file: String!) {
   series(id: $id) {
@@ -6201,8 +6246,8 @@ fragment InboxFields on Inbox {
   unread
 }`) as unknown as TypedDocumentString<ClearNotificationsMutation, ClearNotificationsMutationVariables>;
 export const LibraryAlbumsDocument = new TypedDocumentString(`
-    query LibraryAlbums($library: String!, $sort: AlbumSort!) {
-  albums(library: $library, sort: $sort, limit: 5000) {
+    query LibraryAlbums($library: String!, $sort: AlbumSort!, $offset: Int!, $limit: Int!) {
+  albums(library: $library, sort: $sort, offset: $offset, limit: $limit) {
     ...AlbumCard
   }
 }
@@ -6238,8 +6283,8 @@ export const LibraryArtistsDocument = new TypedDocumentString(`
   starred
 }`) as unknown as TypedDocumentString<LibraryArtistsQuery, LibraryArtistsQueryVariables>;
 export const LibrarySongsDocument = new TypedDocumentString(`
-    query LibrarySongs($library: String!, $query: String!) {
-  songs(library: $library, query: $query, limit: 300) {
+    query LibrarySongs($library: String!, $query: String!, $offset: Int!, $limit: Int!) {
+  songs(library: $library, query: $query, offset: $offset, limit: $limit) {
     ...MusicTrack
   }
 }
@@ -7444,9 +7489,12 @@ export const CalendarDocument = new TypedDocumentString(`
   }
 }`) as unknown as TypedDocumentString<CalendarQuery, CalendarQueryVariables>;
 export const ClipsDocument = new TypedDocumentString(`
-    query Clips($scope: ClipScope!, $kind: ClipKind, $book: Int) {
-  clips(scope: $scope, kind: $kind, book: $book) {
-    ...ClipFields
+    query Clips($scope: ClipScope!, $kind: ClipKind, $book: Int, $after: String) {
+  clipsPage(scope: $scope, kind: $kind, book: $book, after: $after) {
+    clips {
+      ...ClipFields
+    }
+    nextCursor
   }
   clipAllowance {
     ...ClipAllowanceFields
@@ -8300,8 +8348,11 @@ export const PlaylistDocument = new TypedDocumentString(`
     query Playlist($id: Int!) {
   playlist(id: $id) {
     ...PlaylistCard
-    tracks {
-      ...MusicTrack
+    trackEntries {
+      id
+      track {
+        ...MusicTrack
+      }
     }
   }
 }
@@ -8370,6 +8421,11 @@ export const DeletePlaylistDocument = new TypedDocumentString(`
   deletePlaylist(id: $id)
 }
     `) as unknown as TypedDocumentString<DeletePlaylistMutation, DeletePlaylistMutationVariables>;
+export const RemovePlaylistTrackDocument = new TypedDocumentString(`
+    mutation RemovePlaylistTrack($id: Int!, $entryId: Int!) {
+  removePlaylistTrack(id: $id, entryId: $entryId)
+}
+    `) as unknown as TypedDocumentString<RemovePlaylistTrackMutation, RemovePlaylistTrackMutationVariables>;
 export const RequestsDocument = new TypedDocumentString(`
     query Requests {
   requests {
@@ -8515,21 +8571,6 @@ export const DeletePasskeyDocument = new TypedDocumentString(`
   }
 }
     `) as unknown as TypedDocumentString<DeletePasskeyMutation, DeletePasskeyMutationVariables>;
-export const LinkedAccountsDocument = new TypedDocumentString(`
-    query LinkedAccounts {
-  linkedAccounts {
-    extension
-    extensionName
-    identity
-    linkedAt
-  }
-}
-    `) as unknown as TypedDocumentString<LinkedAccountsQuery, LinkedAccountsQueryVariables>;
-export const UnlinkAccountDocument = new TypedDocumentString(`
-    mutation UnlinkAccount($extension: String!) {
-  unlinkAccount(extension: $extension)
-}
-    `) as unknown as TypedDocumentString<UnlinkAccountMutation, UnlinkAccountMutationVariables>;
 export const ChangePasswordDocument = new TypedDocumentString(`
     mutation ChangePassword($current: String!, $new: String!) {
   changePassword(current: $current, new: $new)

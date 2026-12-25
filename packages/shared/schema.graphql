@@ -407,6 +407,11 @@ enum ClipKind {
 	QUOTE
 }
 
+type ClipPage {
+	clips: [Clip!]!
+	nextCursor: String
+}
+
 input ClipPatch {
 	name: String
 	public: Boolean
@@ -1527,6 +1532,7 @@ type Mutation {
 	createPlaylist(name: String!, tracks: [Int!]! = []): Playlist!
 	updatePlaylist(id: Int!, input: PlaylistInput!): Playlist!
 	addToPlaylist(id: Int!, tracks: [Int!]!): Playlist!
+	removePlaylistTrack(id: Int!, entryId: Int!): Boolean!
 	deletePlaylist(id: Int!): Boolean!
 	createAppPassword(name: String!): NewAppPassword!
 	deleteAppPassword(id: Int!): Boolean!
@@ -1948,6 +1954,7 @@ type Playlist {
 	"""
 	covers: [String!]!
 	tracks: [Track!]!
+	trackEntries: [PlaylistTrack!]!
 }
 
 input PlaylistInput {
@@ -1963,6 +1970,14 @@ input PlaylistInput {
 type PlaylistOwner {
 	id: Int!
 	username: String!
+}
+
+type PlaylistTrack {
+	"""
+	Identifies one playlist occurrence, including when a track appears more than once.
+	"""
+	id: Int!
+	track: Track!
 }
 
 type PopularTitle {
@@ -2114,6 +2129,10 @@ type Query {
 	`kind` only those of a kind, and `book` only quotes from that book.
 	"""
 	clips(scope: ClipScope! = MINE, kind: ClipKind, book: Int): [Clip!]!
+	"""
+	A page of matching clips. Pass its next cursor as `after` to continue with the same filters.
+	"""
+	clipsPage(scope: ClipScope! = MINE, kind: ClipKind, book: Int, after: String): ClipPage!
 	clip(id: Int!): Clip
 	clipAllowance: ClipAllowance!
 	clipStorage: ClipStorage!
@@ -2146,6 +2165,10 @@ type Query {
 	wantedPage(offset: Int! = 0): WantedPage!
 	allSeries: [Series!]!
 	series(id: Int!): Series
+	"""
+	Configured profile and source names for people who manage shows.
+	"""
+	seriesOptions: SeriesOptions!
 	detectSource(url: String!, apiKey: String): DetectedSource!
 	renameSuggestions: [RenameSuggestion!]!
 	fileHistory: [HistoryBatch!]!
@@ -2236,6 +2259,11 @@ input ReleaseInput {
 	categories: [String!]! = []
 }
 
+type RenameCompanion {
+	src: String!
+	dst: String!
+}
+
 type RenameSuggestion {
 	id: Int!
 	library: String!
@@ -2245,6 +2273,7 @@ type RenameSuggestion {
 	dst: String!
 	reason: String!
 	confidence: Confidence!
+	companions: [RenameCompanion!]!
 }
 
 enum Repeat {
@@ -2477,6 +2506,11 @@ type SeriesEpisode {
 	nextSearch: Int
 	downloadId: Int
 	video: Video
+}
+
+type SeriesOptions {
+	profiles: [String!]!
+	sources: [String!]!
 }
 
 input SeriesPatch {

@@ -431,6 +431,26 @@ export function Input({ className = '', ...rest }: ComponentPropsWithoutRef<'inp
   )
 }
 
+export function CsvInput({ value, onChange, placeholder }: {
+  value: readonly (string | number)[]
+  onChange: (items: string[]) => void
+  placeholder?: string
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  return (
+    <Input
+      placeholder={placeholder}
+      value={draft ?? value.join(', ')}
+      onChange={(e) => {
+        const text = e.target.value
+        setDraft(text)
+        onChange(text.split(',').map((item) => item.trim()).filter(Boolean))
+      }}
+      onBlur={() => setDraft(null)}
+    />
+  )
+}
+
 /**
  * A dropdown in place of the browser's own. The list floats in the body
  * (so masked boxes don't clip it) under the field, or over it when there's
@@ -440,10 +460,12 @@ export function Select<T extends string>({
   value,
   options,
   onChange,
+  disabled,
 }: {
   value: T
   options: { value: T; label: string }[]
   onChange: (v: T) => void
+  disabled?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
@@ -530,14 +552,15 @@ export function Select<T extends string>({
         <button
           ref={button}
           type="button"
+          disabled={disabled}
           role="combobox"
           aria-haspopup="listbox"
           aria-expanded={open}
           aria-controls={open ? id : undefined}
           aria-activedescendant={open ? `${id}-${active}` : undefined}
           onClick={() => (open ? setOpen(false) : show())}
-          onKeyDown={onKeyDown}
-          className="flex h-9 w-full items-center gap-2 pr-2.5 pl-3 text-left text-sm text-ink outline-none transition-colors hover:bg-hover"
+          onKeyDown={disabled ? undefined : onKeyDown}
+          className="flex h-9 w-full items-center gap-2 pr-2.5 pl-3 text-left text-sm text-ink outline-none transition-colors hover:enabled:bg-hover disabled:opacity-50"
         >
           <span className="min-w-0 flex-1 truncate">{options[chosen]?.label ?? ''}</span>
           <ChevronDown className={`size-4 shrink-0 text-ink-3 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />
@@ -589,14 +612,15 @@ export function Select<T extends string>({
   )
 }
 
-export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+export function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
   return (
     <button
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative h-5 w-8.5 shrink-0 rounded-full transition-colors ${checked ? 'bg-accent' : 'bg-press'}`}
+      className={`relative h-5 w-8.5 shrink-0 rounded-full transition-colors disabled:opacity-50 ${checked ? 'bg-accent' : 'bg-press'}`}
     >
       <span
         className={`absolute top-0.5 size-4 rounded-full transition-all ${checked ? 'left-4 bg-on-accent' : 'left-0.5 bg-ink-2'}`}

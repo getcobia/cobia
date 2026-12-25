@@ -9,6 +9,8 @@ import * as TaskManager from 'expo-task-manager'
 import { AppState, PermissionsAndroid } from 'react-native'
 import { postNotices } from '../modules/notify'
 import { connect } from './lib/graphql'
+import { quietHours } from './notificationSettings'
+import { muted } from './quietHours'
 import { InboxQuery } from './notifications'
 import { servers, tokenOf } from './servers'
 import { stored } from './storage'
@@ -22,35 +24,47 @@ const asked = stored('notify.asked', false)
 /** The newest notification posted, per server. */
 const lastPosted = stored<Record<string, number>>('notify.last', {})
 
-/** Asks each server for what's new, and posts it (`post` off only notes how far it got). */
-export async function check(post = true) {
+/** Initialize only new inboxes on sign-in. Turning checks back on resets every cursor. */
+export async function check(post: boolean | 'initialize' = true) {
   const { servers: list, signedIn } = servers()
-  const last = { ...lastPosted.get() }
+  const last = lastPosted.get()
   await Promise.all(
     list
-      .filter((s) => signedIn.has(s.id))
+      .filter((s) => signedIn.has(s.id) && (post !== 'initialize' || last[s.id] === undefined))
       .map(async (s) => {
+        if (!backgroundChecks.get()) return
         try {
-          const inbox = (await connect(s.url, tokenOf(s.id)).request(InboxQuery)).notifications
-          const newest = Math.max(0, ...inbox.items.map((n) => n.id))
+          const { notifications } = await connect(s.url, tokenOf(s.id)).request(InboxQuery)
+          if (!backgroundChecks.get()) return
+          // The cursor covers every notice, even those silenced on this phone.
+          const newest = Math.max(0, ...notifications.items.map((n) => n.id))
+          const hours = quietHours.get()[s.id]
+          const checkedAt = new Date()
+          const inbox = hours ? { items: notifications.items.filter((n) => !muted(hours, n.createdAt, checkedAt)) } : notifications
           const since = last[s.id]
-          last[s.id] = Math.max(since ?? 0, newest)
+          const current = lastPosted.get()
+          // Another poll may have initialized or advanced this inbox during the request.
+          if (current[s.id] !== since) return
+          lastPosted.set({ ...current, [s.id]: Math.max(since ?? 0, newest) })
           // The first look only notes where things are: what came before isn't news.
+          // Only the active account has LiveUpdates showing toasts.
+          if (AppState.currentState === 'active' && s.id === servers().active?.id) return
           if (since === undefined) return
-          const fresh = inbox.items.filter((n) => n.readAt == null && n.id > since).sort((a, b) => a.id - b.id)
+          const now = Date.now() / 1000
+          const fresh = inbox.items
+            .filter((n) => n.readAt == null && n.id > since && (n.expiresAt == null || n.expiresAt > now))
+            .sort((a, b) => a.id - b.id)
           if (post && fresh.length) postNotices(s.id, s.name, fresh.map((n) => ({ id: n.id, title: n.title, body: n.body, link: n.link })))
         } catch (e) {
           console.warn(`background check of ${s.name}:`, e)
         }
       }),
   )
-  lastPosted.set(last)
 }
 
 TaskManager.defineTask(TASK, async () => {
   try {
-    // While the app is open, new ones show as toasts already.
-    await check(AppState.currentState !== 'active')
+    await check()
     return BackgroundTask.BackgroundTaskResult.Success
   } catch {
     return BackgroundTask.BackgroundTaskResult.Failed
@@ -79,12 +93,12 @@ export async function setBackgroundChecks(on: boolean) {
 /** After a sign-in: the first time, asks for the permission; and keeps the check registered while it's on. */
 export async function startBackgroundChecks() {
   if (!backgroundChecks.get()) return
+  await check('initialize')
   if (!asked.get()) {
     asked.set(true)
     await allowNotifications()
   }
   if (!(await TaskManager.isTaskRegisteredAsync(TASK))) {
-    await check(false).catch(() => {})
     await BackgroundTask.registerTaskAsync(TASK, { minimumInterval: 15 })
   }
 }

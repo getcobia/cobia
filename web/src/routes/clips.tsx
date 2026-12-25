@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { BookOpen, Camera, Check, Copy, Download, Link2, Pencil, Play, Quote, RotateCw, Scissors, Trash2, TriangleAlert, X } from 'lucide-react'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { BookCover } from '../books/components'
 import { Avatar } from '../components/Avatar'
 import { ask, toast, toastError } from '../components/feedback'
@@ -19,9 +19,12 @@ import { allowanceQuery } from '../player/ClipEditor'
 import { ClipPlayer } from '../player/ClipPlayer'
 
 const ClipsQuery = graphql(`
-  query Clips($scope: ClipScope!, $kind: ClipKind, $book: Int) {
-    clips(scope: $scope, kind: $kind, book: $book) {
-      ...ClipFields
+  query Clips($scope: ClipScope!, $kind: ClipKind, $book: Int, $after: String) {
+    clipsPage(scope: $scope, kind: $kind, book: $book, after: $after) {
+      clips {
+        ...ClipFields
+      }
+      nextCursor
     }
     clipAllowance {
       ...ClipAllowanceFields
@@ -74,7 +77,7 @@ const HideClip = graphql(`
 `)
 
 const SCOPES: Record<Scope, ClipScope> = { mine: 'MINE', received: 'RECEIVED', sent: 'SENT' }
-import { type ClipNameDraft, clipName, clipNameDraftAfterSave, clipNameDraftToSave, clipSource, copyLink, fetchClip, length, space, stamp, tint } from '../lib/clips'
+import { type ClipNameDraft, clipLoadState, clipName, clipNameDraftAfterSave, clipNameDraftToSave, clipRenderFailure, clipSource, copyLink, fetchClip, length, space, stamp, tint } from '../lib/clips'
 import { bytes, relative } from '../lib/downloads'
 import { useCanClip, useOrigin } from '../lib/hooks'
 import { useTitle } from '../lib/title'
@@ -109,15 +112,21 @@ function ClipsPage() {
   useTitle('Clips')
   const { tab = 'mine', kind = 'all', book, clip: open } = Route.useSearch()
   const navigate = useNavigate()
-  const { data, isPlaceholderData } = useQuery({
+  const { data: pages, isPlaceholderData, isError, refetch, hasNextPage, fetchNextPage, isFetching, isFetchNextPageError } = useInfiniteQuery({
     queryKey: ['clips', tab, kind, book],
-    queryFn: async (): Promise<ClipList & { scope: Scope; kind: Kind }> => {
-      const r = await request(ClipsQuery, { scope: SCOPES[tab], kind: KINDS[kind], book })
-      return { clips: r.clips, you: r.clipAllowance, scope: tab, kind }
+    initialPageParam: null as string | null,
+    queryFn: async ({ pageParam }) => {
+      const r = await request(ClipsQuery, { scope: SCOPES[tab], kind: KINDS[kind], book, after: pageParam })
+      return { clips: r.clipsPage.clips, nextCursor: r.clipsPage.nextCursor, you: r.clipAllowance, scope: tab, kind }
     },
+    getNextPageParam: (last) => last.nextCursor,
     // The last tab stays up until the next one is ready, so switching slides between them.
     placeholderData: (p) => p,
   })
+  const data = useMemo(() => {
+    if (!pages) return
+    return { ...pages.pages[0], clips: pages.pages.flatMap((page) => page.clips) }
+  }, [pages])
   const arrived = useArrived(!!data)
   const go = (search: Search) => void navigate({ to: '/clips', search: { tab, kind, book, ...search }, replace: true })
   const at = (clip: number): Search => ({ tab, kind, book, clip })
@@ -158,7 +167,11 @@ function ClipsPage() {
           </Squircle>
         )}
       </div>
-      {!data ? (
+      {clipLoadState(data, isError) === 'error' ? (
+        <div className="py-24">
+          <RetryClipLoad title="Couldn’t load clips" fetching={isFetching} retry={() => void refetch()} />
+        </div>
+      ) : !data ? (
         <Grid>
           {Array.from({ length: 8 }, (_, i) => (
             <div key={i}>
@@ -186,8 +199,26 @@ function ClipsPage() {
           )}
         </Swap>
       )}
+      {!isPlaceholderData && hasNextPage && (
+        <div className="mt-6 flex justify-center">
+          <Button disabled={isFetching} onClick={() => void fetchNextPage()}>
+            {isFetchNextPageError ? 'Retry loading older clips' : 'Load older clips'}
+          </Button>
+        </div>
+      )}
       {open !== undefined && <ClipDialog key={open} id={open} onClose={() => go({ clip: undefined })} />}
     </Page>
+  )
+}
+
+function RetryClipLoad({ title, fetching, retry }: { title: string; fetching: boolean; retry: () => void }) {
+  return (
+    <div role="alert" className="grid place-items-center text-center">
+      <p className="text-[15px] font-medium">{title}</p>
+      <Button className="mt-4" disabled={fetching} onClick={retry}>
+        <RotateCw className="size-3.5" /> {fetching ? 'Retrying…' : 'Try again'}
+      </Button>
+    </div>
   )
 }
 
@@ -345,20 +376,24 @@ function Cover({ clip: c }: { clip: Clip }) {
 function ClipDialog({ id, onClose }: { id: number; onClose: () => void }) {
   const qc = useQueryClient()
   const canClip = useCanClip()
-  const { data: c, error } = useQuery({ queryKey: ['clip', id], queryFn: () => fetchClip(id), retry: false })
+  const { data: c, isError, isFetching, refetch } = useQuery({ queryKey: ['clip', id], queryFn: () => fetchClip(id), retry: false })
   const refresh = (next?: Clip) => {
     if (next) qc.setQueryData(['clip', id], next)
     void qc.invalidateQueries({ queryKey: ['clips'] })
   }
 
+  const { mutate: render, error: renderError, isPending: rendering } = useMutation({
+    mutationFn: async () => (await request(RenderClip, { id })).renderClip,
+    onSuccess: refresh,
+  })
+
   // A render that was dropped comes back when someone opens it.
   const asked = useRef(false)
   useEffect(() => {
-    if (!c || asked.current || c.state !== 'EVICTED') return
+    if (asked.current || c?.state !== 'EVICTED' || c.source.status !== 'OK') return
     asked.current = true
-    request(RenderClip, { id }).then((r) => refresh(r.renderClip)).catch(toastError)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [c, id])
+    render()
+  }, [c, render])
 
   const [copied, setCopied] = useState(false)
   const [sendTo, setSendTo] = useState<Person[]>([])
@@ -370,7 +405,15 @@ function ClipDialog({ id, onClose }: { id: number; onClose: () => void }) {
     }
   }
 
-  if (error || c === null)
+  if (clipLoadState(c, isError) === 'error')
+    return (
+      <Dialog onClose={onClose}>
+        <div className="py-8">
+          <RetryClipLoad title="Couldn’t load this clip" fetching={isFetching} retry={() => void refetch()} />
+        </div>
+      </Dialog>
+    )
+  if (c === null)
     return (
       <Dialog onClose={onClose}>
         <p className="text-[15px] font-medium">This clip isn’t here anymore</p>
@@ -386,6 +429,7 @@ function ClipDialog({ id, onClose }: { id: number; onClose: () => void }) {
     )
 
   const ready = c.state === 'READY'
+  const renderFailure = clipRenderFailure(c, renderError)
   const editable = !c.screenshot && c.canManage && canClip && !!c.source.video && c.source.status !== 'GONE'
   return (
     <Dialog onClose={onClose} width="max-w-3xl">
@@ -406,13 +450,13 @@ function ClipDialog({ id, onClose }: { id: number; onClose: () => void }) {
               <ClipPlayer key={c.renderedAt} src={c.file} poster={c.poster ?? undefined} />
             ) : (
               <div className="grid size-full place-items-center p-6 text-center">
-                {c.state === 'FAILED' ? (
-                  <div className="max-w-sm">
+                {renderFailure ? (
+                  <div className="max-w-sm" role="alert">
                     <TriangleAlert className="mx-auto mb-3 size-6 text-danger" />
-                    <p className="text-sm text-ink-2">{c.error ?? 'It didn’t render.'}</p>
-                    {c.canManage && c.source.status === 'OK' && (
-                      <Button className="mt-4" onClick={() => void act(async () => (await request(RenderClip, { id })).renderClip)}>
-                        <RotateCw className="size-3.5" /> Try again
+                    <p className="text-sm text-ink-2">{renderFailure.message}</p>
+                    {renderFailure.retry && (
+                      <Button className="mt-4" disabled={rendering} onClick={() => render()}>
+                        <RotateCw className="size-3.5" /> {rendering ? 'Starting…' : 'Try again'}
                       </Button>
                     )}
                   </div>

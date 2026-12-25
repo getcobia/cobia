@@ -28,7 +28,7 @@ test('the playlist page distinguishes a failed load, a successful retry and a mi
 
   await queryClient.fetchQuery({
     queryKey,
-    queryFn: async () => ({ id: 7, name: 'Road trip', public: false, mine: true, tracks: [], covers: [], trackCount: 0, duration: 0 }),
+    queryFn: async () => ({ id: 7, name: 'Road trip', public: false, mine: true, trackEntries: [], covers: [], trackCount: 0, duration: 0 }),
   })
   expect(render()).toContain('Road trip')
   expect(render()).not.toContain('Try again')
