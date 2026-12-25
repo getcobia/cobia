@@ -73,8 +73,8 @@ fn main() -> std::process::ExitCode {
 
     let cli = Cli::parse();
 
-    if let Some(Command::ProbeHw { config }) = cli.command {
-        return probe_hw(&config);
+    if let Some(Command::ProbeHw { transcode }) = cli.command {
+        return probe_hw(&transcode);
     }
 
     let paths = match Paths::resolve(&cli) {

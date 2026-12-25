@@ -35,6 +35,19 @@ pub enum Command {
     RotateSecretKey,
     #[command(hide = true)]
     ProbeHw {
-        config: String,
+        transcode: String,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_hidden_probe_hw_subcommand() {
+        let cli = Cli::try_parse_from(["cobia", "probe-hw", "{\"hardware\":\"software\"}"]).unwrap();
+        assert!(
+            matches!(cli.command, Some(Command::ProbeHw { transcode }) if transcode == "{\"hardware\":\"software\"}")
+        );
+    }
 }
