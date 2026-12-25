@@ -24,7 +24,7 @@ use crate::music::catalog::{self, Track};
 use crate::music::listen::{Command, NewRoom, Room};
 use crate::notifications;
 use crate::state::AppState;
-use crate::together::now_ms;
+use crate::together::{MAX_ROOM_MESSAGE_BYTES, now_ms};
 
 /// Every music library, for what's in a room: whoever's in it may hear what the host queued.
 fn all_music(state: &AppState) -> Vec<String> {
@@ -306,7 +306,10 @@ pub async fn socket(
             .unwrap_or_else(|| format!("Guest {}", GUEST_NAMES.choose(&mut rand::rng()).unwrap_or(&"Guest"))),
     };
 
-    Ok(ws.on_upgrade(move |socket| connection(state, room, token, user, name, socket)))
+    Ok(ws
+        .max_message_size(MAX_ROOM_MESSAGE_BYTES)
+        .max_frame_size(MAX_ROOM_MESSAGE_BYTES)
+        .on_upgrade(move |socket| connection(state, room, token, user, name, socket)))
 }
 
 async fn connection(
