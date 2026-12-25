@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { expect, test } from 'bun:test'
+import { expect, mock, test } from 'bun:test'
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
-import { onArrival as onMobileArrival, receive as receiveMobile } from '../../mobile/src/notifications'
+mock.module('../../mobile/src/nav', () => ({ useFollow: () => () => true }))
+const { onArrival: onMobileArrival, receive: receiveMobile } = await import('../../mobile/src/notifications')
 import { type Inbox, onArrival as onWebArrival, receive as receiveWeb } from '../src/lib/notifications'
 
 const key = ['notifications']

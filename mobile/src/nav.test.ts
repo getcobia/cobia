@@ -54,7 +54,10 @@ test('opening a foreground toast marks only that notice as read', async () => {
   const queries = await import('./queries')
   const session = await import('./session')
   const client = new query.QueryClient()
-  client.setQueryData(['notifications'], { items: [], unread: 0 })
+  const notice = (id: number): Notice => ({
+    id, kind: 'AIRED', priority: true, title: 'New episode', link: `/title/${id}`, body: null, image: null, actor: null, expiresAt: null, readAt: null, createdAt: 1,
+  })
+  client.setQueryData(['notifications'], { items: [notice(2), notice(1)], unread: 2 })
   const request = mock(async (_document: unknown, _variables: unknown) => ({}))
   const subscribe = mock((_document: unknown, _variables: unknown, _onData: (data: { events: { __typename: string; notification: Notice } }) => void) => () => {})
   const follow = mock((_link: string | null | undefined) => true)
