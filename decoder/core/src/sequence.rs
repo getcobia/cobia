@@ -328,10 +328,15 @@ impl Sequencer {
 
     /// Frames long the fade out of the current item is, if it fades into another.
     fn fade_length(&self) -> u64 {
-        match self.list.get(self.index) {
-            Some(item) if self.list.len() > self.index + 1 => (item.crossfade * self.rate as f64).round() as u64,
-            _ => 0,
+        let Some(item) = self.list.get(self.index) else { return 0 };
+        if self.list.len() <= self.index + 1 || !item.crossfade.is_finite() || item.crossfade <= 0.0 {
+            return 0;
         }
+        let Some(c) = self.current.as_ref().filter(|c| c.track.duration() > 0.0) else { return 0 };
+        let rate = self.rate as f64;
+        let requested = (item.crossfade * rate).round() as u64;
+        let playable = ((c.track.duration() - c.offset) * rate).round().max(0.0) as u64;
+        requested.min(playable / 2)
     }
 
     fn item_key(item: &Item) -> (&str, u32, u64) {
@@ -402,6 +407,14 @@ mod tests {
 
     fn item(key: &str, source: Arc<dyn RangeSource>, ext: &str, crossfade: f64) -> Item {
         Item { key: key.into(), source, size: 0, ext: ext.into(), gain: 1.0, crossfade }
+    }
+
+    fn fixture_item(key: &str, name: &str, crossfade: f64) -> Item {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
+        let source = Arc::new(Bytes(std::fs::read(path).unwrap()));
+        let ext = name.rsplit('.').next().unwrap().to_string();
+        Item { key: key.into(), source, size: 0, ext, gain: 1.0, crossfade }
+    }
     }
 
     fn drain(seq: &mut Sequencer, chunk: usize) -> Vec<f32> {
@@ -492,5 +505,41 @@ mod tests {
         assert_eq!(marks(&events_end), [("a".into(), 0), ("b".into(), 6615)]);
         assert_eq!(events_end.last(), Some(&Event::End { frame: 11025 }));
         assert!(seq_end.finished());
+    }
+
+    #[test]
+    fn caps_crossfade_on_short_track() {
+        let mut seq = Sequencer::new(44100);
+        seq.play(vec![fixture_item("a", "a.flac", 5.0), fixture_item("b", "b.flac", 0.0)], 0.0, 0);
+        assert_eq!(seq.fade_length(), 22050 / 2);
+        let all = drain(&mut seq, 1024);
+        let marks = marks(&seq.events());
+        let overlap = 22050 + 33075 - all.len() / 2;
+        assert_eq!(overlap, 22050 / 2);
+        assert_eq!(marks[1], ("b".into(), (22050 - overlap) as u64));
+    }
+
+    #[test]
+    fn caps_crossfade_when_seeking_near_eof() {
+        let mut seq = Sequencer::new(44100);
+        seq.play(vec![fixture_item("a", "a.flac", 0.2), fixture_item("b", "b.flac", 0.0)], 0.4, 0);
+        let remaining = 22050 - 17640;
+        assert_eq!(seq.fade_length(), remaining / 2);
+        let all = drain(&mut seq, 1024);
+        let marks = marks(&seq.events());
+        let overlap = remaining as usize + 33075 - all.len() / 2;
+        assert_eq!(overlap, (remaining / 2) as usize);
+        assert_eq!(marks[1], ("b".into(), remaining - overlap as u64));
+    }
+
+    #[test]
+    fn ignores_negative_and_non_finite_crossfade() {
+        for bad in [-1.0, -0.01, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut seq = Sequencer::new(44100);
+            seq.play(vec![fixture_item("a", "a.flac", bad), fixture_item("b", "b.flac", 0.0)], 0.0, 0);
+            assert_eq!(seq.fade_length(), 0);
+            let all = drain(&mut seq, 1024);
+            assert_eq!(all.len() / 2, 22050 + 33075);
+        }
     }
 }
