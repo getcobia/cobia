@@ -55,6 +55,7 @@ use std::sync::Arc;
 use anyhow::Context;
 use axum::serve::ListenerExt;
 use clap::Parser;
+use cobia_logging::STARTUP;
 use cobia_theme as theme;
 use tokio::net::TcpListener;
 
@@ -100,8 +101,12 @@ fn run_async(f: impl Future<Output = anyhow::Result<()>>) -> std::process::ExitC
     match rt.block_on(f) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
-            tracing::error!("{e:#}");
-            eprintln!("error: {e:#}");
+            if tracing::enabled!(tracing::Level::ERROR) {
+                tracing::error!("{e:#}");
+            } else {
+                eprintln!("error: {e:#}");
+            }
+
             std::process::ExitCode::FAILURE
         },
     }
@@ -211,10 +216,10 @@ async fn serve(paths: Paths) -> anyhow::Result<()> {
         .unwrap_or_else(|| "info".into());
 
     let log = logging::init(&paths, &level)?;
-    tracing::info!("Cobia {}", env!("COBIA_VERSION"));
-    tracing::info!("config: {} ({})", paths.config_file.display(), paths.config_source);
-    tracing::info!("data:   {} ({})", paths.data_dir.display(), paths.data_source);
-    tracing::info!("database: {}", paths.database().display());
+    tracing::info!(target: STARTUP, "Cobia {}", env!("COBIA_VERSION"));
+    tracing::info!(target: STARTUP, "config: {} ({})", paths.config_file.display(), paths.config_source);
+    tracing::info!(target: STARTUP, "data: {} ({})", paths.data_dir.display(), paths.data_source);
+    tracing::info!(target: STARTUP, "database: {}", paths.database().display());
 
     let events = Events::new();
     let config = ConfigStore::load(&paths.config_file, events.clone())?;
