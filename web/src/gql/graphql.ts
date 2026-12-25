@@ -1468,6 +1468,11 @@ export type RemoveSeriesMutationVariables = Exact<{
 
 export type RemoveSeriesMutation = { removeSeries: number };
 
+export type SeriesOptionsQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type SeriesOptionsQuery = { seriesOptions: { profiles: Array<string>, sources: Array<string> } };
+
 export type NamingPreviewQueryVariables = Exact<{
   id: number;
   file: string;
@@ -5454,6 +5459,14 @@ export const RemoveSeriesDocument = new TypedDocumentString(`
   removeSeries(id: $id)
 }
     `) as unknown as TypedDocumentString<RemoveSeriesMutation, RemoveSeriesMutationVariables>;
+export const SeriesOptionsDocument = new TypedDocumentString(`
+    query SeriesOptions {
+  seriesOptions {
+    profiles
+    sources
+  }
+}
+    `) as unknown as TypedDocumentString<SeriesOptionsQuery, SeriesOptionsQueryVariables>;
 export const NamingPreviewDocument = new TypedDocumentString(`
     query NamingPreview($id: Int!, $file: String!) {
   series(id: $id) {
