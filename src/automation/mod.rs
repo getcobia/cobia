@@ -15,7 +15,7 @@ pub mod series;
 pub mod sources;
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, bail};
 use matching::{Match, Matcher};
@@ -50,16 +50,6 @@ impl Automation {
     pub fn wake(&self) {
         self.wake.notify_one();
     }
-}
-
-static LOCAL_OFFSET: OnceLock<time::UtcOffset> = OnceLock::new();
-
-pub fn init_local_offset() {
-    let _ = LOCAL_OFFSET.set(time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC));
-}
-
-pub fn local_offset() -> time::UtcOffset {
-    LOCAL_OFFSET.get().copied().unwrap_or(time::UtcOffset::UTC)
 }
 
 pub fn spawn(state: Arc<AppState>) {

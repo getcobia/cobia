@@ -66,9 +66,6 @@ use crate::paths::Paths;
 use crate::state::AppState;
 
 fn main() -> std::process::ExitCode {
-    #[cfg(feature = "torrent")]
-    automation::init_local_offset();
-
     let cli = Cli::parse();
 
     let paths = match Paths::resolve(&cli) {

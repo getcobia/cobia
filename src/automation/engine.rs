@@ -51,7 +51,7 @@ fn in_slow_hours(config: &Config) -> bool {
         return false;
     };
 
-    let now = time::OffsetDateTime::now_utc().to_offset(super::local_offset());
+    let now = cobia_logging::now();
     let minute = now.hour() as u32 * 60 + now.minute() as u32;
     if from <= to { (from..to).contains(&minute) } else { minute >= from || minute < to }
 }
