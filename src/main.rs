@@ -65,6 +65,9 @@ use crate::paths::Paths;
 use crate::state::AppState;
 
 fn main() -> std::process::ExitCode {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    tune_allocator();
+
     #[cfg(feature = "torrent")]
     automation::init_local_offset();
 
@@ -110,6 +113,15 @@ fn probe_hw(raw: &str) -> std::process::ExitCode {
             std::process::ExitCode::SUCCESS
         },
         Err(_) => std::process::ExitCode::FAILURE,
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn tune_allocator() {
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+        unsafe {
+            libc::mallopt(libc::M_ARENA_MAX, 2);
+        }
     }
 }
 
