@@ -30,7 +30,11 @@ test('the last notice and rendering job exit without exposing a focusable live r
     await update(() => view.client.setQueryData(['clips', 'rendering'], { clips: [] }))
     expect(pill().hasAttribute('inert')).toBe(true)
 
-    await update(() => receive(view.client, notice(3)))
+    await update(() => {
+      const n = notice(3)
+      view.client.setQueryData(['notifications'], { items: [n], unread: 1 })
+      void receive(view.client, n)
+    })
     expect(pill().textContent).toContain('Notice 3')
     expect(pill().hasAttribute('inert')).toBe(false)
   } finally {

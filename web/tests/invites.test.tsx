@@ -62,9 +62,9 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  jest.useRealTimers()
   await act(() => root.unmount())
   queryClient.clear()
-  jest.useRealTimers()
   notifyManager.setScheduler((callback) => setTimeout(callback, 0))
   mock.restore()
   restoreGlobals()

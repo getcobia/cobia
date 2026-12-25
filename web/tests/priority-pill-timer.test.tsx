@@ -11,7 +11,14 @@ test('each priority arrival gets six seconds expanded, even when the pill is ope
   const view = notificationView(<PriorityPill />)
   const expanded = () => !!view.document.querySelector('[role="status"] button[aria-label="Dismiss"]')
   const advance = (ms: number) => act(async () => { jest.advanceTimersByTime(ms) })
-  const arrive = (id: number, priority = true) => act(async () => receive(view.client, notice(id, { priority })))
+  const arrive = (id: number, priority = true) => act(async () => {
+    const n = notice(id, { priority })
+    view.client.setQueryData<{ items: ReturnType<typeof notice>[]; unread: number }>(['notifications'], (inbox) => ({
+      items: [n, ...(inbox?.items ?? [])],
+      unread: (inbox?.unread ?? 0) + 1,
+    }))
+    await receive(view.client, n)
+  })
   notifyManager.setScheduler(queueMicrotask)
   jest.useFakeTimers()
   try {

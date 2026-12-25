@@ -55,11 +55,11 @@ test('WantedPage renders an actionable error after initial failure, retries into
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false, staleTime: Infinity } } })
   let attempt = 0
   const observer = new QueryObserver(client, {
-    queryKey: ['wanted'],
+    queryKey: ['wanted', 0],
     queryFn: async () => {
       attempt += 1
       if (attempt === 1) throw new Error('Network unavailable')
-      if (attempt === 2) return [SAMPLE_ENTRY]
+      if (attempt === 2) return { episodes: [SAMPLE_ENTRY], total: 1 }
       throw new Error('Temporary outage')
     },
   })
