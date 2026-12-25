@@ -78,7 +78,7 @@ jobs:
               - 'desktop/**'
               - 'native/**'
               - '.github/actions/native-deps/**'
-              - '{theme,squircle,subtitles}/**'
+              - '{theme,squircle,subtitles,logging}/**'
               - 'assets/fonts/**'
               - 'packages/shared/{schema.graphql,fragments.graphql,src/logo.ts}'
               - '{rust-toolchain.toml,rustfmt.toml}'

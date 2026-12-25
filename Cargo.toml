@@ -27,7 +27,7 @@ exclude = [
 ]
 
 [workspace]
-members = ["ffmpeg-sys", "libtorrent-sys", "native/*", "decoder/core", "web/decoder", "web/subtitles", "subtitles", "theme", "squircle"]
+members = ["ffmpeg-sys", "libtorrent-sys", "native/*", "decoder/core", "web/decoder", "web/subtitles", "subtitles", "theme", "squircle", "logging"]
 # The apps' crates are workspaces of their own (mobile/Cargo.toml, desktop/Cargo.toml), so none
 # rebuilds another. The native libraries only the desktop app uses stay out too, so building the
 # whole workspace doesn't build them.
@@ -118,6 +118,7 @@ time = { version = "0.3", features = [
     "macros",
     "local-offset",
 ] }
+cobia-logging = { path = "logging" }
 cobia-theme = { path = "theme" }
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["io"] }
