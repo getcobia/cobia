@@ -37,6 +37,20 @@ const config: ExpoConfig = {
           compileSdkVersion: 36,
           // Debug builds also run on x86_64 emulators; release builds are arm64 only (see `bun run release`).
           buildArchs: ['arm64-v8a', 'x86_64'],
+          enableMinifyInReleaseBuilds: true,
+          enableShrinkResourcesInReleaseBuilds: true,
+          enableBundleCompression: true,
+          // Direct APK downloads have no Play Store transport compression; ELF segments are 16 KB aligned via NDK 30.
+          useLegacyPackaging: true,
+          extraProguardRules: [
+            '-keep class com.sun.jna.** { *; }',
+            '-keepclassmembers class * extends com.sun.jna.** { *; }',
+            '-dontwarn java.awt.**',
+            '-dontwarn com.sun.jna.awt.**',
+            '-keep class uniffi.** { *; }',
+            '-keep class org.getcobia.** { *; }',
+            '-keep class com.shopify.reactnative.skia.** { *; }',
+          ].join('\n'),
         },
       },
     ],
@@ -60,6 +74,7 @@ const config: ExpoConfig = {
     ],
     ['./plugins/ndk', { version: NDK }],
     './plugins/signing',
+    './plugins/packaging',
     './plugins/scrollbars',
     './plugins/network',
     './plugins/pip',
