@@ -62,9 +62,9 @@ export function locate(doc: BookDocument, position: number): { index: number; fr
 
 /** Whole percent read: 100 only once it's all been read. */
 export function percent(position: number, length: number): number {
-  if (length <= 0) return 0
+  if (length <= 0 || position <= 0) return 0
   if (position >= length) return 100
-  return Math.min(99, Math.floor((position / length) * 100))
+  return Math.min(99, Math.floor((position * 100) / length))
 }
 
 /** The chapter a position is in, if the book has any. */
@@ -271,6 +271,10 @@ export function currentOf<B extends Shelved>(books: B[]): B {
 /** A series' books in order, the ones without a number last. */
 export function inOrder<B extends Shelved>(books: B[]): B[] {
   return [...books].sort((a, b) => (a.seriesIndex ?? Infinity) - (b.seriesIndex ?? Infinity))
+}
+
+export function sameSeries(a: string | null | undefined, b: string | null | undefined): boolean {
+  return !!a && !!b && a.toLowerCase() === b.toLowerCase()
 }
 
 /** Books as they're shelved: a series with two or more of them is one stack, where the first of them is. */

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { BookOpen, Check, Download, ExternalLink, Highlighter, RefreshCw, Star, Undo2 } from 'lucide-react'
 import { type CSSProperties, useState } from 'react'
-import { percent } from '@cobia/shared/books'
+import { percent, sameSeries } from '@cobia/shared/books'
 import { language } from '@cobia/shared/format'
 import { type BookCard, BooksQuery, RefreshBook, SetBookFinished, bookQuery, byline, contentQuery, patchReading, volume } from '../books/api'
 import { BookCover, BookGrid, BookTile } from '../books/components'
@@ -30,7 +30,7 @@ function size(bytes: number) {
 function related(book: BookCard, all: BookCard[]): { title: string; books: BookCard[] } | null {
   const others = all.filter((b) => b.id !== book.id)
   if (book.series) {
-    const series = others.filter((b) => b.series === book.series)
+    const series = others.filter((b) => sameSeries(b.series, book.series))
     if (series.length) return { title: `More in ${book.series}`, books: series }
   }
   const author = book.authors[0]

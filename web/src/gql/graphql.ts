@@ -1603,6 +1603,13 @@ export type DeleteNotificationsMutationVariables = Exact<{
 
 export type DeleteNotificationsMutation = { deleteNotifications: { unread: number, items: Array<{ id: number, kind: NotificationKind, priority: boolean, title: string, body: string | null, image: string | null, link: string | null, createdAt: number, expiresAt: number | null, readAt: number | null, actor: { id: number, username: string, avatar: string | null } | null }> } };
 
+export type ClearNotificationsMutationVariables = Exact<{
+  throughId: number;
+}>;
+
+
+export type ClearNotificationsMutation = { deleteNotifications: { unread: number, items: Array<{ id: number, kind: NotificationKind, priority: boolean, title: string, body: string | null, image: string | null, link: string | null, createdAt: number, expiresAt: number | null, readAt: number | null, actor: { id: number, username: string, avatar: string | null } | null }> } };
+
 export type LibraryAlbumsQueryVariables = Exact<{
   library: string;
   sort: AlbumSort;
@@ -1934,7 +1941,7 @@ export type AddMediaQuery = { addMedia: { hasSources: boolean, sources: Array<st
 export type DownloadsQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type DownloadsQuery = { downloads: Array<{ category: MediaCategory, id: number, name: string, seriesId: number | null, seriesName: string | null, poster: string | null, source: string | null, size: number | null, savePath: string, state: DownloadState, importState: ImportState, importError: string | null, importMode: string | null, error: string | null, addedAt: number, finishedAt: number | null, importedAt: number | null, title: { id: number } | null, episodes: Array<{ season: number, episode: number }>, requestedBy: { username: string } | null, live: { stage: TorrentStage, paused: boolean, progress: number, downloadRate: number, uploadRate: number, done: number, uploaded: number, ratio: number, peers: number, seeds: number, seedingSeconds: number, eta: number | null, pieces: Array<number> } | null, seedGoal: { ratio: number | null, seconds: number | null } }> };
+export type DownloadsQuery = { downloads: Array<{ category: MediaCategory, id: number, name: string, seriesId: number | null, seriesName: string | null, poster: string | null, source: string | null, size: number | null, savePath: string, state: DownloadState, importState: ImportState, importError: string | null, importMode: string | null, error: string | null, addedAt: number, finishedAt: number | null, importedAt: number | null, seedGoal: { idleSeconds: number | null, ratio: number | null, seconds: number | null }, title: { id: number } | null, episodes: Array<{ season: number, episode: number }>, requestedBy: { username: string } | null, live: { stage: TorrentStage, paused: boolean, progress: number, downloadRate: number, uploadRate: number, done: number, uploaded: number, ratio: number, peers: number, seeds: number, seedingSeconds: number, eta: number | null, pieces: Array<number> } | null }> };
 
 export type EngineQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -2314,10 +2321,12 @@ export type DownloadSubtitleMutationVariables = Exact<{
 
 export type DownloadSubtitleMutation = { downloadSubtitle: { filename: string, remaining: number | null, resetTime: string | null } };
 
-export type WantedQueryVariables = Exact<{ [key: string]: never; }>;
+export type WantedQueryVariables = Exact<{
+  offset: number;
+}>;
 
 
-export type WantedQuery = { wanted: Array<{ seriesId: number, show: string, season: number, episode: number, name: string | null, airAt: number | null, aired: boolean, state: EpisodeState, attempts: number, searchedAt: number | null, nextSearch: number | null, title: { id: number, poster: string | null, backdrop: string | null } | null }> };
+export type WantedQuery = { wantedPage: { previousOffset: number | null, nextOffset: number | null, episodes: Array<{ seriesId: number, show: string, season: number, episode: number, name: string | null, airAt: number | null, aired: boolean, state: EpisodeState, attempts: number, searchedAt: number | null, nextSearch: number | null, title: { id: number, poster: string | null, backdrop: string | null } | null }> } };
 
 export class TypedDocumentString<TResult, TVariables>
   extends String
@@ -6065,7 +6074,7 @@ export const PeopleDocument = new TypedDocumentString(`
 }`) as unknown as TypedDocumentString<PeopleQuery, PeopleQueryVariables>;
 export const InboxDocument = new TypedDocumentString(`
     query Inbox {
-  notifications {
+  notifications(limit: 200) {
     ...InboxFields
   }
 }
@@ -6159,6 +6168,38 @@ fragment InboxFields on Inbox {
   }
   unread
 }`) as unknown as TypedDocumentString<DeleteNotificationsMutation, DeleteNotificationsMutationVariables>;
+export const ClearNotificationsDocument = new TypedDocumentString(`
+    mutation ClearNotifications($throughId: Int!) {
+  deleteNotifications(throughId: $throughId) {
+    ...InboxFields
+  }
+}
+    fragment Person on User {
+  id
+  username
+  avatar
+}
+fragment NotificationFields on Notification {
+  id
+  kind
+  priority
+  title
+  body
+  image
+  link
+  actor {
+    ...Person
+  }
+  createdAt
+  expiresAt
+  readAt
+}
+fragment InboxFields on Inbox {
+  items {
+    ...NotificationFields
+  }
+  unread
+}`) as unknown as TypedDocumentString<ClearNotificationsMutation, ClearNotificationsMutationVariables>;
 export const LibraryAlbumsDocument = new TypedDocumentString(`
     query LibraryAlbums($library: String!, $sort: AlbumSort!) {
   albums(library: $library, sort: $sort, limit: 5000) {
@@ -7933,6 +7974,9 @@ export const DownloadsDocument = new TypedDocumentString(`
     query Downloads {
   downloads {
     ...DownloadFields
+    seedGoal {
+      idleSeconds
+    }
   }
 }
     fragment DownloadFields on Download {
@@ -8734,24 +8778,28 @@ export const DownloadSubtitleDocument = new TypedDocumentString(`
 }
     `) as unknown as TypedDocumentString<DownloadSubtitleMutation, DownloadSubtitleMutationVariables>;
 export const WantedDocument = new TypedDocumentString(`
-    query Wanted {
-  wanted {
-    seriesId
-    title {
-      id
-      poster
-      backdrop
+    query Wanted($offset: Int!) {
+  wantedPage(offset: $offset) {
+    previousOffset
+    nextOffset
+    episodes {
+      seriesId
+      title {
+        id
+        poster
+        backdrop
+      }
+      show
+      season
+      episode
+      name
+      airAt
+      aired
+      state
+      attempts
+      searchedAt
+      nextSearch
     }
-    show
-    season
-    episode
-    name
-    airAt
-    aired
-    state
-    attempts
-    searchedAt
-    nextSearch
   }
 }
     `) as unknown as TypedDocumentString<WantedQuery, WantedQueryVariables>;

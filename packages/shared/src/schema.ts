@@ -1527,6 +1527,7 @@ export type MutationDeleteDownloadedArgs = {
 
 export type MutationDeleteNotificationsArgs = {
   id?: InputMaybe<Scalars['Int']['input']>;
+  throughId?: InputMaybe<Scalars['Int']['input']>;
 };
 
 
@@ -2500,6 +2501,7 @@ export type Query = {
   video?: Maybe<Video>;
   viewer?: Maybe<User>;
   wanted: Array<WantedEpisode>;
+  wantedPage: WantedPage;
 };
 
 
@@ -2747,6 +2749,11 @@ export type QueryVideoArgs = {
   id: Scalars['Int']['input'];
 };
 
+
+export type QueryWantedPageArgs = {
+  offset?: Scalars['Int']['input'];
+};
+
 export type QueueChanged = {
   by?: Maybe<Scalars['String']['output']>;
 };
@@ -2987,6 +2994,7 @@ export type SeedAction =
   | 'REMOVE';
 
 export type SeedGoal = {
+  idleSeconds?: Maybe<Scalars['Int']['output']>;
   ratio?: Maybe<Scalars['Float']['output']>;
   seconds?: Maybe<Scalars['Int']['output']>;
 };
@@ -3632,4 +3640,10 @@ export type WantedEpisode = {
   show: Scalars['String']['output'];
   state: EpisodeState;
   title?: Maybe<Title>;
+};
+
+export type WantedPage = {
+  episodes: Array<WantedEpisode>;
+  nextOffset?: Maybe<Scalars['Int']['output']>;
+  previousOffset?: Maybe<Scalars['Int']['output']>;
 };

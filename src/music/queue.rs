@@ -192,11 +192,6 @@ mod tests {
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].0, 2);
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
 
     #[test]
     fn retains_playback_time_only_when_the_current_entry_survives() {

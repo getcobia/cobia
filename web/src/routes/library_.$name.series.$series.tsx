@@ -4,12 +4,12 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { BookOpen } from 'lucide-react'
 import { type CSSProperties, useMemo } from 'react'
-import { currentOf, inOrder, percent } from '@cobia/shared/books'
+import { currentOf, inOrder, percent, sameSeries } from '@cobia/shared/books'
 import { BooksQuery, bookQuery, byline, contentQuery, volume } from '../books/api'
 import { BookCover, BookGrid, BookTile, progress } from '../books/components'
 import { Empty, Page, Section } from '../components/Page'
 import { TitleSkeleton } from '../components/Skeleton'
-import { ButtonLink, Progress } from '../components/ui'
+import { Button, ButtonLink, Progress } from '../components/ui'
 import { request } from '../lib/api'
 import { useTitle } from '../lib/title'
 import { Link } from '../components/Link'
@@ -19,11 +19,20 @@ export const Route = createFileRoute('/library_/$name/series/$series')({ compone
 function SeriesPage() {
   const { name, series } = Route.useParams()
   const qc = useQueryClient()
-  const { data } = useQuery({ queryKey: ['books', 'library', name], queryFn: async () => (await request(BooksQuery, { library: name })).books })
-  const books = useMemo(() => inOrder((data ?? []).filter((b) => b.series?.toLowerCase() === series.toLowerCase())), [data, series])
+  const { data, isPending, isFetching, refetch } = useQuery({ queryKey: ['books', 'library', name], queryFn: async () => (await request(BooksQuery, { library: name })).books })
+  const books = useMemo(() => inOrder((data ?? []).filter((b) => sameSeries(b.series, series))), [data, series])
   useTitle(series)
 
-  if (!data) return <TitleSkeleton />
+  if (isPending) return <TitleSkeleton />
+  if (!data) {
+    return (
+      <Page>
+        <Empty title="Couldn't load this series">
+          <Button disabled={isFetching} onClick={() => void refetch()}>Try again</Button>
+        </Empty>
+      </Page>
+    )
+  }
   if (!books.length) return <Page><Empty title="This series isn't here anymore" /></Page>
 
   const current = currentOf(books)
@@ -34,8 +43,12 @@ function SeriesPage() {
   const which = volume(current.seriesIndex)
   // The text is most of the wait to start reading: fetched when someone's about to.
   const prefetch = async () => {
-    const book = await qc.fetchQuery(bookQuery(current.id))
-    if (book) void qc.prefetchQuery(contentQuery(book.content))
+    try {
+      const book = await qc.fetchQuery(bookQuery(current.id))
+      if (book) await qc.prefetchQuery(contentQuery(book.content))
+    } catch {
+      // Speculative prefetch; navigation retries if this fails.
+    }
   }
 
   return (

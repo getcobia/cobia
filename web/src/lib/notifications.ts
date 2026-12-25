@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Someone's notifications: the inbox, live arrivals, and which ones belong in the pill.
 
+import { type NotificationRemoval, removeFromInbox } from '@cobia/shared/notifications'
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { graphql } from '../gql'
 import type { InboxFieldsFragment } from '../gql/graphql'
@@ -22,7 +23,7 @@ graphql(`
 
 const InboxQuery = graphql(`
   query Inbox {
-    notifications {
+    notifications(limit: 200) {
       ...InboxFields
     }
   }
@@ -39,6 +40,14 @@ const MarkRead = graphql(`
 const Delete = graphql(`
   mutation DeleteNotifications($id: Int) {
     deleteNotifications(id: $id) {
+      ...InboxFields
+    }
+  }
+`)
+
+const Clear = graphql(`
+  mutation ClearNotifications($throughId: Int!) {
+    deleteNotifications(throughId: $throughId) {
       ...InboxFields
     }
   }
@@ -80,13 +89,8 @@ export function useMarkRead() {
 export function useRemove() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (id: number | 'all') => request(Delete, { id: id === 'all' ? null : id }),
-    onMutate: (id) =>
-      qc.setQueryData<Inbox>(KEY, (inbox) => {
-        if (!inbox || id === 'all') return { items: [], unread: 0 }
-        const gone = inbox.items.find((n) => n.id === id)
-        return { items: inbox.items.filter((n) => n.id !== id), unread: inbox.unread - (gone && gone.readAt == null ? 1 : 0) }
-      }),
+    mutationFn: (removal: NotificationRemoval) => typeof removal === 'number' ? request(Delete, { id: removal }) : request(Clear, removal),
+    onMutate: (removal) => qc.setQueryData<Inbox>(KEY, (inbox) => inbox && removeFromInbox(inbox, removal)),
     onSettled: () => qc.invalidateQueries({ queryKey: KEY }),
   })
 }
@@ -99,16 +103,9 @@ export function onArrival(l: Listener) {
   return () => void listeners.delete(l)
 }
 
-/** A notification from the server: into the inbox, to the pill, and to the OS when the tab is hidden. */
+/** A notification from the server: refresh the inbox and deliver it to the pill and the OS when the tab is hidden. */
 export function receive(qc: QueryClient, n: Notice) {
-  qc.setQueryData<Inbox>(KEY, (inbox) => {
-    if (!inbox || inbox.items.some((x) => x.id === n.id)) return inbox
-    // An invitation to the same room again replaces the first one.
-    const replaced = (x: Notice) => n.kind === 'INVITE' && x.kind === 'INVITE' && x.link === n.link && x.readAt == null
-    const gone = inbox.items.filter(replaced).length
-    return { items: [n, ...inbox.items.filter((x) => !replaced(x))], unread: inbox.unread + 1 - gone }
-  })
-  if (!qc.getQueryData(KEY)) refresh(qc)
+  const refreshed = refresh(qc)
   listeners.forEach((l) => l(n))
   if (n.priority && document.hidden && notifyEnabled()) {
     const os = new Notification(n.title, { body: n.body ?? undefined, icon: n.image ?? '/favicon.svg', tag: `cobia-${n.id}` })
@@ -118,8 +115,11 @@ export function receive(qc: QueryClient, n: Notice) {
       if (n.link) location.href = n.link
     }
   }
+  return refreshed
 }
 
 export function refresh(qc: QueryClient) {
-  void qc.invalidateQueries({ queryKey: KEY })
+  // An initial fetch can have started before this change and still be in flight.
+  const filters = { queryKey: KEY }
+  return qc.cancelQueries(filters).then(() => qc.invalidateQueries(filters, { cancelRefetch: false }))
 }

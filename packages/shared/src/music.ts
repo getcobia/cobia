@@ -228,7 +228,10 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
 
   const subscribers = new Set<() => void>()
 
+  let queueRevision = 0
+
   function set(patch: Partial<State<T>>) {
+    if ('queue' in patch || 'index' in patch || 'resumeAt' in patch || 'playing' in patch || 'repeat' in patch) queueRevision++
     state = { ...state, ...patch }
     subscribers.forEach((f) => f())
   }
@@ -448,8 +451,10 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
 
   /** Another app changed the queue; take it over unless something's playing here. */
   async function refreshFromServer() {
-    if (state.playing) return
+    if (state.playing || state.room) return
+    const revision = ++queueRevision
     const q = await host.queue()
+    if (revision !== queueRevision) return
     // While mirroring, stay on what the other app last said it's playing.
     const r = state.remote
     const index = r ? q.tracks.findIndex((t) => t.id === r.track) : q.current
@@ -460,6 +465,7 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
   /** The last each app said, so its regular check-ins aren't taken for a fresh start. */
   const heard = new Map<string, { track: number; paused: boolean }>()
   let following = 0
+  let followingClient: string | null = null
 
   /**
    * Another app started, paused, moved or stopped: show the same track at the
@@ -472,12 +478,17 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
     else heard.set(client, { track, paused })
     if (state.room) return
     if (track == null) {
+      if (followingClient === client) {
+        following++
+        followingClient = null
+      }
       if (state.remote?.client === client) set({ resumeAt: position()?.time ?? state.resumeAt, remote: null })
       return
     }
     const fresh = !before || before.track !== track || (before.paused && !paused)
     if (state.playing && (paused || !fresh)) return
     const ticket = ++following
+    followingClient = client
     let queue = state.queue
     let index = current()?.track.id === track ? state.index : -1
     if (index < 0) {
@@ -538,8 +549,11 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
       const e = current()
       if (!e) return
       const s = sound()
+      queueRevision++
       if (state.suspended) set({ suspended: false })
-      if (!s.position()) return jump(state.index, true, false, position()?.time ?? state.resumeAt)
+      const loaded = s.position()
+      const start = shown()
+      if (loaded?.key !== e.uid || loaded.time !== start) return jump(state.index, true, false, start)
       await s.play()
       set({ playing: true, dismissed: false })
       host.playing?.(true)
@@ -633,7 +647,8 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
     clear() {
       engine?.stop()
       host.playing?.(false)
-      set({ queue: [], index: 0, playing: false, resumeAt: 0, unshuffled: null, shuffled: false })
+      following++
+      set({ queue: [], index: 0, playing: false, waiting: false, resumeAt: 0, unshuffled: null, shuffled: false, remote: null })
       void host.nowPlaying(null, 0, true).catch(() => {})
       void save(0)
     },
@@ -645,9 +660,14 @@ export function createPlayer<T extends MusicTrack>(host: MusicHost<T>, codecs: I
         const rest = shuffledCopy(state.queue.filter((x) => x !== e))
         set({ queue: [e, ...rest], index: 0, shuffled: true, unshuffled: state.queue })
       } else {
-        const back = state.unshuffled?.filter((x) => state.queue.includes(x)) ?? state.queue
-        const extra = state.queue.filter((x) => !back.includes(x))
-        const queue = [...back, ...extra]
+        const remaining = new Map(state.queue.map((x) => [x.uid, x]))
+        const queue: Entry<T>[] = []
+        for (const { uid } of state.unshuffled ?? []) {
+          const live = remaining.get(uid)
+          if (live) queue.push(live)
+          remaining.delete(uid)
+        }
+        queue.push(...remaining.values())
         set({ queue, index: queue.indexOf(e), shuffled: false, unshuffled: null })
       }
       lineUp()

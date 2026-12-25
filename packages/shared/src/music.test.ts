@@ -92,14 +92,18 @@ afterEach(() => {
   players = []
 })
 
-function setup(queue: MusicTrack[] = []) {
+function setup(queue: MusicTrack[] = [], persisted?: QueueInput[]) {
   const engine = new FakeEngine()
   const store = new Map<string, string>()
   const saved: QueueInput[] = []
   const player = createPlayer<MusicTrack>({
     engine: () => engine,
     storage: { get: (k) => store.get(k) ?? null, set: (k, v) => (v == null ? store.delete(k) : store.set(k, v)) },
-    queue: async () => ({ tracks: queue, current: 1, position: 42, shuffled: false, repeat: 'OFF' }),
+    queue: async () => {
+      const latest = persisted?.at(-1)
+      if (latest) return { ...latest, tracks: latest.tracks.map((id) => track(id)) }
+      return { tracks: queue, current: 1, position: 42, shuffled: false, repeat: 'OFF' }
+    },
     track: async (id) => track(id),
     measure: async (id) => track(id),
     save: async (input) => saved.push(input),
@@ -109,6 +113,27 @@ function setup(queue: MusicTrack[] = []) {
   players.push(player)
   return { engine, player, saved, store }
 }
+
+test('refresh cannot overwrite a newer play or a paused queue edit', async () => {
+  const { player, engine } = setup([track(8), track(9)])
+  await player.music.play([track(1)])
+  player.music.pause()
+  await player.refreshFromServer()
+  await player.music.play([track(7)])
+  expect(player.current()?.track.id).toBe(7)
+  player.music.pause()
+  await Promise.all([player.refreshFromServer(), player.music.play([track(6)])])
+  expect(player.current()?.track.id).toBe(6)
+  expect(engine.loaded.at(-1)!.items[0].url).toBe('/file/6')
+  player.music.pause()
+  await Promise.all([player.refreshFromServer(), player.music.resume()])
+  expect(player.current()?.track.id).toBe(6)
+  player.music.pause()
+  const pending = player.refreshFromServer()
+  player.music.add([track(5)])
+  await pending
+  expect(player.getState().queue.map((e) => e.track.id)).toEqual([6, 5])
+})
 
 test('plays from the track asked for, with what comes next lined up', async () => {
   const { engine, player } = setup()
@@ -120,11 +145,41 @@ test('plays from the track asked for, with what comes next lined up', async () =
   expect(engine.playing).toBe(true)
 })
 
+test('only a stop from the client being looked up cancels a remote handoff', async () => {
+  for (const stopped of ['B', 'C']) {
+    const { player, engine } = setup([track(8), track(9)])
+    await player.music.play([track(1)])
+    const pending = player.followRemote('B', 9, 42, false)
+    await player.followRemote(stopped, null, 0, true)
+    await pending
+    expect(engine.playing).toBe(stopped === 'B')
+    expect(player.getState().remote?.client ?? null).toBe(stopped === 'B' ? null : 'B')
+  }
+})
+
 test('follows the engine to the next track', async () => {
   const { engine, player } = setup()
   await player.music.play([track(1), track(2)], 0)
   engine.emit('track', engine.loaded[0].items[1].key)
   expect(player.getState().index).toBe(1)
+})
+
+test('unshuffle restores occurrences with refreshed stars and loudness', async () => {
+  const { player } = setup()
+  const pending = track(2, { gains: { ...track(2).gains, pending: true } })
+  await player.music.play([track(1), track(2), track(1)], 0)
+  const original = player.getState().queue.map((e) => e.uid)
+  player.music.update(pending)
+  player.music.shuffle(true)
+  player.music.update(track(1, { starred: true }))
+  await Bun.sleep(0)
+  player.music.add([track(4)])
+  player.music.shuffle(false)
+  const { queue, index } = player.getState()
+  expect(queue.slice(0, 3).map((e) => e.uid)).toEqual(original)
+  expect(queue.map((e) => e.track.starred)).toEqual([true, false, true, false])
+  expect(queue[1].track.gains.pending).toBe(false)
+  expect(index).toBe(0)
 })
 
 test('keeps lining up as each track starts', async () => {
@@ -184,12 +239,41 @@ test('falls back to FLAC when the decoder can’t read a file', async () => {
   expect(player.getState().error).toContain('Track 1')
 })
 
+test('clearing a mirrored queue saves an empty personal queue for the next restore', async () => {
+  const { player, saved } = setup()
+  await player.restore()
+  await player.music.play([track(1)])
+  await player.followRemote('B', 1, 42, false)
+  player.music.clear()
+  expect(player.getState().remote).toBeNull()
+  await Bun.sleep(10)
+  expect(saved).toEqual([{ tracks: [], current: 0, position: 0, shuffled: false, repeat: 'OFF' }])
+  const next = setup([track(8), track(1)], saved)
+  await next.player.restore()
+  expect(next.player.current()).toBeNull()
+})
+
 test('lines up again when the queue changes', async () => {
   const { engine, player } = setup()
   await player.music.play([track(1), track(2)], 0)
   player.music.playNext([track(5)])
   const last = engine.lined.at(-1)!
   expect(last.items.map((i) => i.url)).toEqual(['/file/5', '/file/2'])
+})
+
+test('resume reloads a refreshed track or offset but reuses an unchanged paused decoder', async () => {
+  for (const id of [1, 9]) {
+    const { engine, player } = setup([track(8), track(id)])
+    await player.music.play([track(8), track(1)], 1)
+    player.music.pause()
+    await player.refreshFromServer()
+    await player.music.resume()
+    expect(engine.loaded.at(-1)!.items[0].url).toBe(`/file/${id}`)
+    expect(engine.loaded.at(-1)!.start).toBe(42)
+    player.music.pause()
+    await player.music.resume()
+    expect(engine.loaded).toHaveLength(2)
+  }
 })
 
 test('picks up the queue where it was left, paused', async () => {

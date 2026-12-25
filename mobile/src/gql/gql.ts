@@ -44,7 +44,7 @@ type Documents = {
     "\n  mutation SetTitleWatched($id: Int!, $watched: Boolean!) {\n    setTitleWatched(id: $id, watched: $watched) {\n      id\n    }\n  }\n": typeof types.SetTitleWatchedDocument,
     "\n  mutation RefreshTitle($id: Int!) {\n    refreshTitle(id: $id) {\n      id\n    }\n  }\n": typeof types.RefreshTitleDocument,
     "\n  mutation MatchTitle($id: Int!, $provider: Provider!, $providerId: String!) {\n    matchTitle(id: $id, provider: $provider, providerId: $providerId) {\n      id\n    }\n  }\n": typeof types.MatchTitleDocument,
-    "\n  query Wanted {\n    wanted {\n      seriesId\n      title {\n        id\n      }\n      show\n      season\n      episode\n      name\n      airAt\n      aired\n      state\n      attempts\n      searchedAt\n      nextSearch\n    }\n  }\n": typeof types.WantedDocument,
+    "\n  query Wanted($offset: Int!) {\n    wantedPage(offset: $offset) {\n      previousOffset\n      nextOffset\n      episodes {\n        seriesId\n        title {\n          id\n        }\n        show\n        season\n        episode\n        name\n        airAt\n        aired\n        state\n        attempts\n        searchedAt\n        nextSearch\n      }\n    }\n  }\n": typeof types.WantedDocument,
     "\n  query Attention($requests: Boolean!, $downloads: Boolean!) {\n    requests @include(if: $requests) {\n      id\n      state\n    }\n    downloads @include(if: $downloads) {\n      id\n      state\n      importState\n    }\n  }\n": typeof types.AttentionDocument,
     "\n  query SignInServer {\n    server {\n      setupRequired\n      signInStyle\n    }\n  }\n": typeof types.SignInServerDocument,
     "\n  query SignInProfiles {\n    signInProfiles {\n      key\n      avatar\n      passkey\n    }\n  }\n": typeof types.SignInProfilesDocument,
@@ -102,9 +102,10 @@ type Documents = {
     "\n  mutation MusicUpdatePlaylist($id: Int!, $input: PlaylistInput!) {\n    updatePlaylist(id: $id, input: $input) {\n      id\n    }\n  }\n": typeof types.MusicUpdatePlaylistDocument,
     "\n  mutation MusicDeletePlaylist($id: Int!) {\n    deletePlaylist(id: $id)\n  }\n": typeof types.MusicDeletePlaylistDocument,
     "\n  fragment InboxFields on Inbox {\n    items {\n      ...NotificationFields\n    }\n    unread\n  }\n": typeof types.InboxFieldsFragmentDoc,
-    "\n  query Inbox {\n    notifications {\n      ...InboxFields\n    }\n  }\n": typeof types.InboxDocument,
+    "\n  query Inbox {\n    notifications(limit: 200) {\n      ...InboxFields\n    }\n  }\n": typeof types.InboxDocument,
     "\n  mutation MarkNotificationsRead($ids: [Int!]) {\n    markNotificationsRead(ids: $ids) {\n      ...InboxFields\n    }\n  }\n": typeof types.MarkNotificationsReadDocument,
     "\n  mutation DeleteNotifications($id: Int) {\n    deleteNotifications(id: $id) {\n      ...InboxFields\n    }\n  }\n": typeof types.DeleteNotificationsDocument,
+    "\n  mutation ClearNotifications($throughId: Int!) {\n    deleteNotifications(throughId: $throughId) {\n      ...InboxFields\n    }\n  }\n": typeof types.ClearNotificationsDocument,
     "\n  query Playback($id: Int!) {\n    video(id: $id) {\n      ...Playback\n    }\n    server {\n      transcoding {\n        ...TranscodingFields\n      }\n    }\n  }\n": typeof types.PlaybackDocument,
     "\n  mutation SaveProgress($videoId: Int!, $position: Float!, $duration: Float!) {\n    saveProgress(videoId: $videoId, position: $position, duration: $duration) {\n      id\n    }\n  }\n": typeof types.SaveProgressDocument,
     "\n  mutation TakeScreenshot($input: NewScreenshot!) {\n    takeScreenshot(input: $input) {\n      ...ClipFields\n    }\n  }\n": typeof types.TakeScreenshotDocument,
@@ -221,7 +222,7 @@ const documents: Documents = {
     "\n  mutation SetTitleWatched($id: Int!, $watched: Boolean!) {\n    setTitleWatched(id: $id, watched: $watched) {\n      id\n    }\n  }\n": types.SetTitleWatchedDocument,
     "\n  mutation RefreshTitle($id: Int!) {\n    refreshTitle(id: $id) {\n      id\n    }\n  }\n": types.RefreshTitleDocument,
     "\n  mutation MatchTitle($id: Int!, $provider: Provider!, $providerId: String!) {\n    matchTitle(id: $id, provider: $provider, providerId: $providerId) {\n      id\n    }\n  }\n": types.MatchTitleDocument,
-    "\n  query Wanted {\n    wanted {\n      seriesId\n      title {\n        id\n      }\n      show\n      season\n      episode\n      name\n      airAt\n      aired\n      state\n      attempts\n      searchedAt\n      nextSearch\n    }\n  }\n": types.WantedDocument,
+    "\n  query Wanted($offset: Int!) {\n    wantedPage(offset: $offset) {\n      previousOffset\n      nextOffset\n      episodes {\n        seriesId\n        title {\n          id\n        }\n        show\n        season\n        episode\n        name\n        airAt\n        aired\n        state\n        attempts\n        searchedAt\n        nextSearch\n      }\n    }\n  }\n": types.WantedDocument,
     "\n  query Attention($requests: Boolean!, $downloads: Boolean!) {\n    requests @include(if: $requests) {\n      id\n      state\n    }\n    downloads @include(if: $downloads) {\n      id\n      state\n      importState\n    }\n  }\n": types.AttentionDocument,
     "\n  query SignInServer {\n    server {\n      setupRequired\n      signInStyle\n    }\n  }\n": types.SignInServerDocument,
     "\n  query SignInProfiles {\n    signInProfiles {\n      key\n      avatar\n      passkey\n    }\n  }\n": types.SignInProfilesDocument,
@@ -279,9 +280,10 @@ const documents: Documents = {
     "\n  mutation MusicUpdatePlaylist($id: Int!, $input: PlaylistInput!) {\n    updatePlaylist(id: $id, input: $input) {\n      id\n    }\n  }\n": types.MusicUpdatePlaylistDocument,
     "\n  mutation MusicDeletePlaylist($id: Int!) {\n    deletePlaylist(id: $id)\n  }\n": types.MusicDeletePlaylistDocument,
     "\n  fragment InboxFields on Inbox {\n    items {\n      ...NotificationFields\n    }\n    unread\n  }\n": types.InboxFieldsFragmentDoc,
-    "\n  query Inbox {\n    notifications {\n      ...InboxFields\n    }\n  }\n": types.InboxDocument,
+    "\n  query Inbox {\n    notifications(limit: 200) {\n      ...InboxFields\n    }\n  }\n": types.InboxDocument,
     "\n  mutation MarkNotificationsRead($ids: [Int!]) {\n    markNotificationsRead(ids: $ids) {\n      ...InboxFields\n    }\n  }\n": types.MarkNotificationsReadDocument,
     "\n  mutation DeleteNotifications($id: Int) {\n    deleteNotifications(id: $id) {\n      ...InboxFields\n    }\n  }\n": types.DeleteNotificationsDocument,
+    "\n  mutation ClearNotifications($throughId: Int!) {\n    deleteNotifications(throughId: $throughId) {\n      ...InboxFields\n    }\n  }\n": types.ClearNotificationsDocument,
     "\n  query Playback($id: Int!) {\n    video(id: $id) {\n      ...Playback\n    }\n    server {\n      transcoding {\n        ...TranscodingFields\n      }\n    }\n  }\n": types.PlaybackDocument,
     "\n  mutation SaveProgress($videoId: Int!, $position: Float!, $duration: Float!) {\n    saveProgress(videoId: $videoId, position: $position, duration: $duration) {\n      id\n    }\n  }\n": types.SaveProgressDocument,
     "\n  mutation TakeScreenshot($input: NewScreenshot!) {\n    takeScreenshot(input: $input) {\n      ...ClipFields\n    }\n  }\n": types.TakeScreenshotDocument,
@@ -488,7 +490,7 @@ export function graphql(source: "\n  mutation MatchTitle($id: Int!, $provider: P
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
-export function graphql(source: "\n  query Wanted {\n    wanted {\n      seriesId\n      title {\n        id\n      }\n      show\n      season\n      episode\n      name\n      airAt\n      aired\n      state\n      attempts\n      searchedAt\n      nextSearch\n    }\n  }\n"): typeof import('./graphql').WantedDocument;
+export function graphql(source: "\n  query Wanted($offset: Int!) {\n    wantedPage(offset: $offset) {\n      previousOffset\n      nextOffset\n      episodes {\n        seriesId\n        title {\n          id\n        }\n        show\n        season\n        episode\n        name\n        airAt\n        aired\n        state\n        attempts\n        searchedAt\n        nextSearch\n      }\n    }\n  }\n"): typeof import('./graphql').WantedDocument;
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
@@ -720,7 +722,7 @@ export function graphql(source: "\n  fragment InboxFields on Inbox {\n    items 
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
-export function graphql(source: "\n  query Inbox {\n    notifications {\n      ...InboxFields\n    }\n  }\n"): typeof import('./graphql').InboxDocument;
+export function graphql(source: "\n  query Inbox {\n    notifications(limit: 200) {\n      ...InboxFields\n    }\n  }\n"): typeof import('./graphql').InboxDocument;
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
@@ -729,6 +731,10 @@ export function graphql(source: "\n  mutation MarkNotificationsRead($ids: [Int!]
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
 export function graphql(source: "\n  mutation DeleteNotifications($id: Int) {\n    deleteNotifications(id: $id) {\n      ...InboxFields\n    }\n  }\n"): typeof import('./graphql').DeleteNotificationsDocument;
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(source: "\n  mutation ClearNotifications($throughId: Int!) {\n    deleteNotifications(throughId: $throughId) {\n      ...InboxFields\n    }\n  }\n"): typeof import('./graphql').ClearNotificationsDocument;
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */

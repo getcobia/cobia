@@ -95,10 +95,22 @@ export const contentQuery = (url: string) => ({
   gcTime: 5 * 60_000,
 })
 
+function patchCached<T>(qc: QueryClient, queryKey: readonly unknown[], update: (value: T | undefined) => T | undefined) {
+  const state = qc.getQueryState<T>(queryKey)
+  const next = update(state?.data)
+  if (next === undefined) return
+  qc.setQueryData<T>(queryKey, next, state ? { updatedAt: state.dataUpdatedAt } : undefined)
+  if (state?.isInvalidated) void qc.invalidateQueries({ queryKey, exact: true, refetchType: 'none' })
+}
+
 /** Puts where someone is in a book into everything showing it, without fetching it all again. */
 export function patchReading(qc: QueryClient, id: number, reading: Reading | null) {
-  qc.setQueryData<BookDetail | null>(['books', 'book', id], (b) => (b ? { ...b, reading } : b))
-  qc.setQueriesData<BookCard[]>({ queryKey: ['books', 'library'] }, (list) => list?.map((b) => (b.id === id ? { ...b, reading } : b)))
+  patchCached<BookDetail | null>(qc, ['books', 'book', id], (b) => (b ? { ...b, reading } : undefined))
+  for (const query of qc.getQueryCache().findAll({ queryKey: ['books', 'library'] })) {
+    patchCached<BookCard[]>(qc, query.queryKey, (list) =>
+      list?.some((b) => b.id === id) ? list.map((b) => (b.id === id ? { ...b, reading } : b)) : undefined,
+    )
+  }
 }
 
 /** A cover at `size` CSS pixels wide. */
@@ -113,8 +125,9 @@ export function byline(authors: string[]): string {
   return `${authors[0]} and ${authors.length - 1} others`
 }
 
-/** "Book 3", or "3.5" for the books between books. */
+/** "Book 3", or "Book 3.5" for the books between books. */
 export function volume(index: number | null | undefined): string | null {
-  if (index == null) return null
-  return `Book ${Number.isInteger(index) ? index : index.toFixed(1)}`
+  if (index == null || !Number.isFinite(index)) return null
+  const label = Number.isInteger(index) ? String(index) : index.toFixed(6).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '')
+  return `Book ${label}`
 }

@@ -36,7 +36,7 @@ pub(super) async fn file_image(
     cache: &'static str,
     what: &'static str,
 ) -> ApiResult<Response> {
-    let file = crate::music::art::scaled(state, path.to_path_buf(), size).await;
+    let file = crate::music::art::scaled(&state.paths.cache_dir(), path.to_path_buf(), size).await;
     let meta = tokio::fs::metadata(&file).await.map_err(|_| ApiError::not_found(what))?;
     let etag = super::file_etag(&meta);
 
@@ -108,7 +108,7 @@ async fn serve_upload(
 async fn serve_remote(state: &AppState, url: &str, size: Option<u32>, headers: &HeaderMap) -> ApiResult<Response> {
     let dir = state.paths.cache_dir().join("images");
 
-    let file = super::image_cache::remote(&state.http, &dir, url).await.map_err(|e| {
+    let file = super::image_cache::remote(&dir, url).await.map_err(|e| {
         tracing::debug!("image {url}: {e:#}");
         if e.is::<reqwest::Error>() { ApiError::not_found("image") } else { ApiError::from(e) }
     })?;

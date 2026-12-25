@@ -207,12 +207,12 @@ mod tests {
     #[tokio::test]
     async fn deleting_a_link_removes_it_and_clears_the_cooldown() {
         let db = database().await;
-        let token = create(&db, 1).await.unwrap().unwrap();
-        assert!(create(&db, 1).await.unwrap().is_none());
+        let token = create(&db, 1, "home@example.com").await.unwrap().unwrap();
+        assert!(create(&db, 1, "home@example.com").await.unwrap().is_none());
 
         delete(&db, &token).await.unwrap();
         assert!(available(&db, &token).await.unwrap().is_none());
-        assert!(create(&db, 1).await.unwrap().is_some());
+        assert!(create(&db, 1, "home@example.com").await.unwrap().is_some());
     }
 
     #[tokio::test]

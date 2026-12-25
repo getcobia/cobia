@@ -1558,7 +1558,7 @@ type Mutation {
 	dropClipRenders: Int!
 	downloadSubtitle(input: DownloadSubtitleInput!): DownloadedSubtitle!
 	markNotificationsRead(ids: [Int!]): Inbox!
-	deleteNotifications(id: Int): Inbox!
+	deleteNotifications(id: Int, throughId: Int): Inbox!
 	updateSettings(patch: ConfigPatch!): Settings!
 	replaceConfig(text: String!): Settings!
 	addLibrary(input: LibraryInput!): Settings!
@@ -2143,6 +2143,7 @@ type Query {
 	downloadEngine: DownloadEngine!
 	calendar(from: Int, to: Int): [CalendarEntry!]!
 	wanted: [WantedEpisode!]!
+	wantedPage(offset: Int! = 0): WantedPage!
 	allSeries: [Series!]!
 	series(id: Int!): Series
 	detectSource(url: String!, apiKey: String): DetectedSource!
@@ -2409,6 +2410,7 @@ enum SeedAction {
 type SeedGoal {
 	ratio: Float
 	seconds: Int
+	idleSeconds: Int
 }
 
 type Seeding {
@@ -3108,6 +3110,12 @@ type WantedEpisode {
 	attempts: Int!
 	searchedAt: Int
 	nextSearch: Int
+}
+
+type WantedPage {
+	episodes: [WantedEpisode!]!
+	previousOffset: Int
+	nextOffset: Int
 }
 
 """

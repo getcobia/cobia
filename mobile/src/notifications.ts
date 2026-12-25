@@ -2,9 +2,11 @@
 // Someone's notifications (web/src/lib/notifications.ts): the inbox, and live
 // arrivals, which also show as a toast while the app is open.
 
+import { type NotificationRemoval, removeFromInbox } from '@cobia/shared/notifications'
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { graphql } from './gql'
 import type { InboxFieldsFragment } from './gql/graphql'
+import { useFollow } from './nav'
 import type { Notice } from './queries'
 import { useApi } from './session'
 
@@ -21,7 +23,7 @@ graphql(`
 
 export const InboxQuery = graphql(`
   query Inbox {
-    notifications {
+    notifications(limit: 200) {
       ...InboxFields
     }
   }
@@ -38,6 +40,14 @@ export const MarkRead = graphql(`
 const Delete = graphql(`
   mutation DeleteNotifications($id: Int) {
     deleteNotifications(id: $id) {
+      ...InboxFields
+    }
+  }
+`)
+
+const Clear = graphql(`
+  mutation ClearNotifications($throughId: Int!) {
+    deleteNotifications(throughId: $throughId) {
       ...InboxFields
     }
   }
@@ -68,17 +78,24 @@ export function useMarkRead() {
   })
 }
 
+/** Opens a notice from the inbox or a foreground toast. */
+export function useFollowNotice() {
+  const qc = useQueryClient()
+  const read = useMarkRead()
+  const follow = useFollow()
+  return (n: Notice) => {
+    const cached = qc.getQueryData<Inbox>(KEY)?.items.find((item) => item.id === n.id)
+    if ((cached ?? n).readAt == null) read.mutate([n.id])
+    follow(n.link)
+  }
+}
+
 export function useRemove() {
   const api = useApi()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (id: number | 'all') => api.request(Delete, { id: id === 'all' ? null : id }),
-    onMutate: (id) =>
-      qc.setQueryData<Inbox>(KEY, (inbox) => {
-        if (!inbox || id === 'all') return { items: [], unread: 0 }
-        const gone = inbox.items.find((n) => n.id === id)
-        return { items: inbox.items.filter((n) => n.id !== id), unread: inbox.unread - (gone && gone.readAt == null ? 1 : 0) }
-      }),
+    mutationFn: (removal: NotificationRemoval) => typeof removal === 'number' ? api.request(Delete, { id: removal }) : api.request(Clear, removal),
+    onMutate: (removal) => qc.setQueryData<Inbox>(KEY, (inbox) => inbox && removeFromInbox(inbox, removal)),
     onSettled: () => qc.invalidateQueries({ queryKey: KEY }),
   })
 }
@@ -92,19 +109,15 @@ export function onArrival(l: Listener) {
   return () => void listeners.delete(l)
 }
 
-/** A notification from the server: into the inbox, and to whoever's listening. */
+/** A notification from the server: refresh the inbox and deliver it to whoever's listening. */
 export function receive(qc: QueryClient, n: Notice) {
-  qc.setQueryData<Inbox>(KEY, (inbox) => {
-    if (!inbox || inbox.items.some((x) => x.id === n.id)) return inbox
-    // An invitation to the same room again replaces the first one.
-    const replaced = (x: Notice) => n.kind === 'INVITE' && x.kind === 'INVITE' && x.link === n.link && x.readAt == null
-    const gone = inbox.items.filter(replaced).length
-    return { items: [n, ...inbox.items.filter((x) => !replaced(x))], unread: inbox.unread + 1 - gone }
-  })
-  if (!qc.getQueryData(KEY)) refresh(qc)
+  const refreshed = refresh(qc)
   listeners.forEach((l) => l(n))
+  return refreshed
 }
 
 export function refresh(qc: QueryClient) {
-  void qc.invalidateQueries({ queryKey: KEY })
+  // An initial fetch can have started before this change and still be in flight.
+  const filters = { queryKey: KEY }
+  return qc.cancelQueries(filters).then(() => qc.invalidateQueries(filters, { cancelRefetch: false }))
 }

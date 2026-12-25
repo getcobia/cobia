@@ -295,7 +295,11 @@ pub async fn defaults(state: &AppState) -> ApiResult<Permissions> {
 }
 
 pub async fn set_defaults(state: &AppState, p: &Permissions) -> ApiResult<()> {
-    write_defaults(&state.db, p).await
+    write_defaults(&state.db, p).await?;
+    if let Ok(mut guard) = state.permission_defaults.write() {
+        *guard = Some(p.clone());
+    }
+    Ok(())
 }
 
 async fn write_defaults(db: &SqlitePool, p: &Permissions) -> ApiResult<()> {
@@ -306,10 +310,6 @@ async fn write_defaults(db: &SqlitePool, p: &Permissions) -> ApiResult<()> {
     .bind(serde_json::to_string(p).map_err(anyhow::Error::from)?)
     .execute(db)
     .await?;
-
-    if let Ok(mut guard) = state.permission_defaults.write() {
-        *guard = Some(p.clone());
-    }
 
     Ok(())
 }

@@ -853,10 +853,12 @@ export type MatchTitleMutationVariables = Exact<{
 
 export type MatchTitleMutation = { matchTitle: { id: number } };
 
-export type WantedQueryVariables = Exact<{ [key: string]: never; }>;
+export type WantedQueryVariables = Exact<{
+  offset: number;
+}>;
 
 
-export type WantedQuery = { wanted: Array<{ seriesId: number, show: string, season: number, episode: number, name: string | null, airAt: number | null, aired: boolean, state: EpisodeState, attempts: number, searchedAt: number | null, nextSearch: number | null, title: { id: number } | null }> };
+export type WantedQuery = { wantedPage: { previousOffset: number | null, nextOffset: number | null, episodes: Array<{ seriesId: number, show: string, season: number, episode: number, name: string | null, airAt: number | null, aired: boolean, state: EpisodeState, attempts: number, searchedAt: number | null, nextSearch: number | null, title: { id: number } | null }> } };
 
 export type AttentionQueryVariables = Exact<{
   requests: boolean;
@@ -1289,6 +1291,13 @@ export type DeleteNotificationsMutationVariables = Exact<{
 
 
 export type DeleteNotificationsMutation = { deleteNotifications: { unread: number, items: Array<{ id: number, kind: NotificationKind, priority: boolean, title: string, body: string | null, image: string | null, link: string | null, createdAt: number, expiresAt: number | null, readAt: number | null, actor: { id: number, username: string, avatar: string | null } | null }> } };
+
+export type ClearNotificationsMutationVariables = Exact<{
+  throughId: number;
+}>;
+
+
+export type ClearNotificationsMutation = { deleteNotifications: { unread: number, items: Array<{ id: number, kind: NotificationKind, priority: boolean, title: string, body: string | null, image: string | null, link: string | null, createdAt: number, expiresAt: number | null, readAt: number | null, actor: { id: number, username: string, avatar: string | null } | null }> } };
 
 export type PlaybackQueryVariables = Exact<{
   id: number;
@@ -3726,22 +3735,26 @@ export const MatchTitleDocument = new TypedDocumentString(`
 }
     `) as unknown as TypedDocumentString<MatchTitleMutation, MatchTitleMutationVariables>;
 export const WantedDocument = new TypedDocumentString(`
-    query Wanted {
-  wanted {
-    seriesId
-    title {
-      id
+    query Wanted($offset: Int!) {
+  wantedPage(offset: $offset) {
+    previousOffset
+    nextOffset
+    episodes {
+      seriesId
+      title {
+        id
+      }
+      show
+      season
+      episode
+      name
+      airAt
+      aired
+      state
+      attempts
+      searchedAt
+      nextSearch
     }
-    show
-    season
-    episode
-    name
-    airAt
-    aired
-    state
-    attempts
-    searchedAt
-    nextSearch
   }
 }
     `) as unknown as TypedDocumentString<WantedQuery, WantedQueryVariables>;
@@ -4996,7 +5009,7 @@ export const MusicDeletePlaylistDocument = new TypedDocumentString(`
     `) as unknown as TypedDocumentString<MusicDeletePlaylistMutation, MusicDeletePlaylistMutationVariables>;
 export const InboxDocument = new TypedDocumentString(`
     query Inbox {
-  notifications {
+  notifications(limit: 200) {
     ...InboxFields
   }
 }
@@ -5090,6 +5103,38 @@ fragment NotificationFields on Notification {
   expiresAt
   readAt
 }`) as unknown as TypedDocumentString<DeleteNotificationsMutation, DeleteNotificationsMutationVariables>;
+export const ClearNotificationsDocument = new TypedDocumentString(`
+    mutation ClearNotifications($throughId: Int!) {
+  deleteNotifications(throughId: $throughId) {
+    ...InboxFields
+  }
+}
+    fragment InboxFields on Inbox {
+  items {
+    ...NotificationFields
+  }
+  unread
+}
+fragment Person on User {
+  id
+  username
+  avatar
+}
+fragment NotificationFields on Notification {
+  id
+  kind
+  priority
+  title
+  body
+  image
+  link
+  actor {
+    ...Person
+  }
+  createdAt
+  expiresAt
+  readAt
+}`) as unknown as TypedDocumentString<ClearNotificationsMutation, ClearNotificationsMutationVariables>;
 export const PlaybackDocument = new TypedDocumentString(`
     query Playback($id: Int!) {
   video(id: $id) {

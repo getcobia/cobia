@@ -26,7 +26,46 @@ use crate::notifications;
 use crate::state::AppState;
 
 #[cfg(test)]
-mod test_support;
+mod download_tests;
+#[cfg(test)]
+pub(crate) mod test_support;
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::test_support::{Fixture, user};
+
+    #[tokio::test]
+    async fn downloads_expose_effective_seeding_goals() {
+        let fixture = Fixture::new("[downloads.seeding]\nidle = '5min'", reqwest::Client::new()).await;
+        sqlx::query(
+            "INSERT INTO downloads (id, name, link, save_path, state, added_at, seeding) VALUES
+             (1, 'Default rules', '', '', 'seeding', 3, NULL),
+             (2, 'Unlimited override', '', '', 'seeding', 2, '{}'),
+             (3, 'Combined override', '', '', 'seeding', 1, ?)",
+        )
+        .bind(json!({ "ratio": 2.0, "time": "1h", "idle": "10min" }).to_string())
+        .execute(&fixture.state.db)
+        .await
+        .unwrap();
+
+        let mut manager = user(true);
+        manager.permissions.downloads = true;
+        let response = fixture.execute(manager, "{ downloads { id seedGoal { ratio seconds idleSeconds } } }").await;
+        fixture.close().await;
+
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        assert_eq!(
+            response.data.into_json().unwrap()["downloads"],
+            json!([
+                { "id": 1, "seedGoal": { "ratio": null, "seconds": null, "idleSeconds": 300 } },
+                { "id": 2, "seedGoal": { "ratio": null, "seconds": null, "idleSeconds": null } },
+                { "id": 3, "seedGoal": { "ratio": 2.0, "seconds": 3600, "idleSeconds": 600 } }
+            ])
+        );
+    }
+}
 
 fn bad(e: anyhow::Error) -> ApiError {
     ApiError::bad_request(format!("{e:#}"))
@@ -100,6 +139,18 @@ fn eta(s: &libtorrent_sys::Status) -> Option<i64> {
     (s.download_rate > 0 && s.total_wanted > s.total_done).then(|| (s.total_wanted - s.total_done) / s.download_rate)
 }
 
+fn torrent_error(
+    state: DownloadState,
+    stored: Option<String>,
+    live: Option<&libtorrent_sys::Status>,
+) -> Option<String> {
+    match live {
+        Some(status) => (!status.error.is_empty()).then(|| status.error.clone()),
+        None if state == DownloadState::Done => None,
+        None => stored,
+    }
+}
+
 #[derive(SimpleObject)]
 pub struct TorrentStatus {
     stage: TorrentStage,
@@ -125,6 +176,7 @@ pub struct TorrentStatus {
 pub struct SeedGoal {
     ratio: Option<f64>,
     seconds: Option<u64>,
+    idle_seconds: Option<u64>,
 }
 
 #[derive(SimpleObject)]
@@ -208,13 +260,20 @@ async fn downloads(ctx: &Context<'_>, id: Option<i64>) -> ApiResult<Vec<Download
     let access = ctx.access()?;
 
     let rows: Vec<DownloadRow> = sqlx::query_as(
-        "SELECT d.id, d.hash, d.name, d.series_id, d.episodes, d.source, d.size, d.save_path, d.state, d.import_state,
+        "WITH history AS (
+             SELECT id, COALESCE(removed_at, finished_at, added_at) AS recent_at FROM downloads
+             WHERE ?1 IS NULL AND state NOT IN ('downloading', 'seeding', 'paused')
+               AND COALESCE(removed_at, finished_at, added_at) > ?2
+             ORDER BY recent_at DESC, id DESC LIMIT 300
+         )
+         SELECT d.id, d.hash, d.name, d.series_id, d.episodes, d.source, d.size, d.save_path, d.state, d.import_state,
                 d.import_error, d.import_mode, d.error, d.added_at, d.finished_at, d.imported_at, d.seeding,
                 COALESCE(s.title, m.title, d.media_title) AS series_title, COALESCE(s.path, m.path) AS series_path,
                 COALESCE(s.poster, m.poster, d.media_poster) AS series_poster, d.requested_by, d.movie_id
          FROM downloads d LEFT JOIN series s ON s.id = d.series_id LEFT JOIN movies m ON m.id = d.movie_id
-         WHERE (?1 IS NULL AND (d.state IN ('downloading', 'seeding', 'paused') OR d.added_at > ?2)) OR d.id = ?1
-         ORDER BY d.added_at DESC LIMIT 300",
+         LEFT JOIN history h ON h.id = d.id
+         WHERE (?1 IS NULL AND (d.state IN ('downloading', 'seeding', 'paused') OR h.id IS NOT NULL)) OR d.id = ?1
+         ORDER BY COALESCE(h.recent_at, d.added_at) DESC, d.id DESC",
     )
     .bind(id)
     .bind(now() - 14 * 86400)
@@ -225,11 +284,7 @@ async fn downloads(ctx: &Context<'_>, id: Option<i64>) -> ApiResult<Vec<Download
     let mut out = Vec::new();
 
     for r in rows {
-        let rules: Seeding = r
-            .seeding
-            .as_deref()
-            .and_then(|j| serde_json::from_str(j).ok())
-            .unwrap_or_else(|| config.downloads.seeding.clone());
+        let rules = automation::engine::seeding_rules(r.seeding.as_deref(), &config);
 
         let live = r.hash.as_deref().and_then(|h| state.automation.engine.status(h));
 
@@ -249,6 +304,7 @@ async fn downloads(ctx: &Context<'_>, id: Option<i64>) -> ApiResult<Vec<Download
         };
 
         let episodes: Vec<(u32, u32)> = serde_json::from_str(&r.episodes).unwrap_or_default();
+        let download_state = DownloadState::parse(&r.state);
 
         out.push(Download {
             category: if r.movie_id.is_some() {
@@ -269,11 +325,11 @@ async fn downloads(ctx: &Context<'_>, id: Option<i64>) -> ApiResult<Vec<Download
             source: r.source,
             size: live.as_ref().map(|s| s.total_wanted).filter(|s| *s > 0).or(r.size),
             save_path: r.save_path,
-            state: DownloadState::parse(&r.state),
+            state: download_state,
             import_state: ImportState::parse(&r.import_state),
             import_error: r.import_error,
             import_mode: r.import_mode,
-            error: r.error.or_else(|| live.as_ref().map(|s| s.error.clone()).filter(|e| !e.is_empty())),
+            error: torrent_error(download_state, r.error, live.as_ref()),
             added_at: r.added_at,
             finished_at: r.finished_at,
             imported_at: r.imported_at,
@@ -293,7 +349,11 @@ async fn downloads(ctx: &Context<'_>, id: Option<i64>) -> ApiResult<Vec<Download
                 eta: eta(&s),
                 pieces: s.pieces.clone(),
             }),
-            seed_goal: SeedGoal { ratio: rules.ratio, seconds: rules.time.map(|t| t.as_secs()) },
+            seed_goal: SeedGoal {
+                ratio: rules.ratio,
+                seconds: rules.time.map(|t| t.as_secs()),
+                idle_seconds: rules.idle.map(|t| t.as_secs()),
+            },
             hash: r.hash,
         });
     }
@@ -1263,6 +1323,80 @@ async fn tell_requester(state: &AppState, id: i64, admin: &User, decision: Resul
     .await;
 }
 
+const WANTED_PAGE_SIZE: i64 = 500;
+
+#[derive(SimpleObject)]
+struct WantedPage {
+    episodes: Vec<WantedEpisode>,
+    previous_offset: Option<i64>,
+    next_offset: Option<i64>,
+}
+
+type WantedRow =
+    (i64, String, String, i64, i64, Option<String>, Option<i64>, String, i64, Option<i64>, Option<i64>, bool);
+
+async fn wanted_rows(
+    db: &sqlx::SqlitePool,
+    libraries: &[String],
+    offset: i64,
+    t: i64,
+) -> ApiResult<(Vec<WantedRow>, Option<i64>)> {
+    let mut rows: Vec<WantedRow> = sqlx::query_as(
+        "SELECT s.id, s.title, s.path, e.season, e.episode, e.title, e.air_at, e.state, e.attempts, e.searched_at, e.next_search,
+                (e.aired = 1 OR COALESCE(e.air_at <= ?, 0)) AS aired
+         FROM episodes e JOIN series s ON s.id = e.series_id
+         WHERE e.state IN ('wanted', 'missing', 'grabbed') AND s.monitor != 'none'
+           AND s.library IN (SELECT value FROM json_each(?))
+         ORDER BY CASE e.state WHEN 'grabbed' THEN 0 WHEN 'wanted' THEN 1 ELSE 2 END,
+                   e.air_at DESC, s.id, e.season, e.episode LIMIT ? OFFSET ?",
+    )
+    .bind(t)
+    .bind(serde_json::json!(libraries).to_string())
+    .bind(WANTED_PAGE_SIZE + 1)
+    .bind(offset)
+    .fetch_all(db)
+    .await?;
+    let next_offset = (rows.len() > WANTED_PAGE_SIZE as usize).then_some(offset.saturating_add(WANTED_PAGE_SIZE));
+    rows.truncate(WANTED_PAGE_SIZE as usize);
+    Ok((rows, next_offset))
+}
+
+async fn load_wanted(ctx: &Context<'_>, offset: i64) -> ApiResult<WantedPage> {
+    let state = ctx.state();
+    let user = ctx.allowed(|p| p.manage_shows)?;
+    let access = ctx.access()?;
+    let libraries = user.libraries(state).await?;
+    let offset = offset.max(0);
+    let (rows, next_offset) = wanted_rows(&state.db, &libraries, offset, now()).await?;
+    let previous_offset = (offset > 0).then_some((offset - WANTED_PAGE_SIZE).max(0));
+
+    let mut episodes = Vec::with_capacity(rows.len());
+
+    for (id, show, path, season, episode, name, air_at, st, attempts, searched_at, next_search, aired) in rows {
+        let title = match series::item_id(state, &path).await? {
+            Some(i) => Title::load(state, &access, i).await?,
+            None => None,
+        };
+
+        episodes.push(WantedEpisode {
+            series_id: id,
+            title,
+            show,
+            season,
+            episode,
+            name,
+            air_at,
+            aired,
+            state: EpisodeState::parse(&st),
+            attempts,
+            searched_at,
+            next_search,
+        });
+    }
+
+    Ok(WantedPage { episodes, previous_offset, next_offset })
+}
+
 #[derive(Default)]
 pub struct AutomationQuery;
 
@@ -1403,69 +1537,12 @@ impl AutomationQuery {
     }
 
     async fn wanted(&self, ctx: &Context<'_>) -> ApiResult<Vec<WantedEpisode>> {
-        let state = ctx.state();
-        let user = ctx.allowed(|p| p.manage_shows)?;
-        let access = ctx.access()?;
-        let libraries = user.libraries(state).await?;
+        Ok(load_wanted(ctx, 0).await?.episodes)
+    }
 
-        type Row = (
-            i64,
-            String,
-            String,
-            String,
-            i64,
-            i64,
-            Option<String>,
-            Option<i64>,
-            String,
-            i64,
-            Option<i64>,
-            Option<i64>,
-            bool,
-        );
-
-        let rows: Vec<Row> = sqlx::query_as(
-            "SELECT s.id, s.library, s.title, s.path, e.season, e.episode, e.title, e.air_at, e.state, e.attempts, e.searched_at, e.next_search,
-                    (e.aired = 1 OR COALESCE(e.air_at <= ?, 0)) AS aired
-             FROM episodes e JOIN series s ON s.id = e.series_id
-             WHERE e.state IN ('wanted', 'missing', 'grabbed') AND s.monitor != 'none'
-             ORDER BY CASE e.state WHEN 'grabbed' THEN 0 WHEN 'wanted' THEN 1 ELSE 2 END, e.air_at DESC LIMIT 500",
-        )
-        .bind(now())
-        .fetch_all(&state.db)
-        .await?;
-
-        let mut out = Vec::new();
-
-        for (id, library, show, path, season, episode, name, air_at, st, attempts, searched_at, next_search, aired) in
-            rows
-        {
-            if !libraries.contains(&library) {
-                continue;
-            }
-
-            let title = match series::item_id(state, &path).await? {
-                Some(i) => Title::load(state, &access, i).await?,
-                None => None,
-            };
-
-            out.push(WantedEpisode {
-                series_id: id,
-                title,
-                show,
-                season,
-                episode,
-                name,
-                air_at,
-                aired,
-                state: EpisodeState::parse(&st),
-                attempts,
-                searched_at,
-                next_search,
-            });
-        }
-
-        Ok(out)
+    #[graphql(complexity = "super::schema::SLOW + child_complexity")]
+    async fn wanted_page(&self, ctx: &Context<'_>, #[graphql(default)] offset: i64) -> ApiResult<WantedPage> {
+        load_wanted(ctx, offset).await
     }
 
     async fn all_series(&self, ctx: &Context<'_>) -> ApiResult<Vec<Series>> {
@@ -1660,6 +1737,7 @@ impl AutomationMutation {
         ctx.allowed(|p| p.downloads)?;
 
         for &id in &ids {
+            let _turn = state.automation.engine.download_turn().await.map_err(bad)?;
             let (hash, current) = download_hash(state, id).await?;
 
             if !matches!(current.as_str(), "downloading" | "seeding") {
@@ -1685,6 +1763,7 @@ impl AutomationMutation {
         ctx.allowed(|p| p.downloads)?;
 
         for &id in &ids {
+            let _turn = state.automation.engine.download_turn().await.map_err(bad)?;
             let (hash, current) = download_hash(state, id).await?;
 
             if current != "paused" {
@@ -1695,17 +1774,13 @@ impl AutomationMutation {
                 state.automation.engine.resume(&h);
             }
 
-            let finished: Option<i64> = sqlx::query_scalar("SELECT finished_at FROM downloads WHERE id = ?")
-                .bind(id)
-                .fetch_one(&state.db)
-                .await?;
-
-            let next = if finished.is_some() { "seeding" } else { "downloading" };
-            sqlx::query("UPDATE downloads SET state = ? WHERE id = ? AND state = 'paused'")
-                .bind(next)
-                .bind(id)
-                .execute(&state.db)
-                .await?;
+            sqlx::query(
+                "UPDATE downloads SET state = CASE WHEN finished_at IS NULL THEN 'downloading' ELSE 'seeding' END
+                 WHERE id = ? AND state = 'paused'",
+            )
+            .bind(id)
+            .execute(&state.db)
+            .await?;
         }
 
         state.events.send(Event::DownloadsChanged);
@@ -1749,17 +1824,18 @@ impl AutomationMutation {
         ctx.allowed(|p| p.downloads)?;
 
         for &id in &ids {
+            let _turn = state.automation.engine.download_turn().await.map_err(bad)?;
             let (hash, _) = download_hash(state, id).await?;
-
-            if let Some(h) = hash {
-                state.automation.engine.remove(&h, delete_files);
-            }
 
             sqlx::query("UPDATE downloads SET state = 'removed', removed_at = ? WHERE id = ?")
                 .bind(now())
                 .bind(id)
                 .execute(&state.db)
                 .await?;
+
+            if let Some(h) = hash {
+                state.automation.engine.remove(&h, delete_files);
+            }
         }
 
         state.events.send(Event::DownloadsChanged);
@@ -1773,15 +1849,14 @@ impl AutomationMutation {
         Series::load(state, user, series_id).await?;
         let show = series::get(state, series_id).await.map_err(bad)?;
 
-        let downloads: Vec<(i64, Option<String>, String, String)> =
-            sqlx::query_as("SELECT id, hash, state, episodes FROM downloads WHERE series_id = ?")
-                .bind(series_id)
-                .fetch_all(&state.db)
-                .await?;
+        let downloads: Vec<(i64, String)> = sqlx::query_as("SELECT id, episodes FROM downloads WHERE series_id = ?")
+            .bind(series_id)
+            .fetch_all(&state.db)
+            .await?;
 
         let mut report = UndoReport::default();
 
-        for (id, hash, current, episodes) in downloads {
+        for (id, episodes) in downloads {
             let seasons: Vec<u32> = serde_json::from_str::<Vec<(u32, u32)>>(&episodes)
                 .unwrap_or_default()
                 .into_iter()
@@ -1794,16 +1869,23 @@ impl AutomationMutation {
 
             let whole = season.is_none_or(|n| seasons.iter().all(|&s| s == n));
 
-            if whole && !matches!(current.as_str(), "removed" | "done") {
-                if let Some(h) = &hash {
-                    state.automation.engine.remove(h, true);
-                }
+            if whole {
+                let _turn = state.automation.engine.download_turn().await.map_err(bad)?;
+                let hash: Option<Option<String>> = sqlx::query_scalar(
+                    "UPDATE downloads SET state = 'removed', removed_at = ?
+                     WHERE id = ? AND series_id = ? AND episodes = ? AND state NOT IN ('removed', 'done')
+                     RETURNING hash",
+                )
+                .bind(now())
+                .bind(id)
+                .bind(series_id)
+                .bind(&episodes)
+                .fetch_optional(&state.db)
+                .await?;
 
-                sqlx::query("UPDATE downloads SET state = 'removed', removed_at = ? WHERE id = ?")
-                    .bind(now())
-                    .bind(id)
-                    .execute(&state.db)
-                    .await?;
+                if let Some(hash) = hash.flatten() {
+                    state.automation.engine.remove(&hash, true);
+                }
             }
 
             let placed = fsops::delete_placed(&state.db, &format!("import-{id}"), season).await.map_err(bad)?;
@@ -2119,4 +2201,47 @@ async fn changed(ctx: &Context<'_>, ids: Vec<i64>) -> ApiResult<Vec<Download>> {
     }
 
     Ok(out)
+}
+
+#[cfg(test)]
+mod wanted_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn wanted_pages_limit_results_after_scoping_to_visible_libraries() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO series (id, library, path, title, monitor, added_at)
+             VALUES (1, 'A', 'a', 'A', 'missing', 0), (2, 'B', 'b', 'B', 'missing', 0)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+             INSERT INTO episodes (series_id, season, episode, state)
+             SELECT 2, 1, i, 'grabbed' FROM n
+             UNION ALL SELECT 1, 1, 1, 'wanted'",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+
+        let a = "A".to_string();
+        let b = "B".to_string();
+        let (rows, next) = wanted_rows(&db, std::slice::from_ref(&a), 0, 1000).await.unwrap();
+        assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), vec![1]);
+        assert_eq!(next, None);
+
+        let libraries = [a, b];
+        let (rows, next) = wanted_rows(&db, &libraries, 0, 1000).await.unwrap();
+        assert_eq!(rows.len(), 500);
+        assert!(rows.iter().all(|r| r.0 == 2));
+        assert_eq!(next, Some(500));
+
+        let (rows, next) = wanted_rows(&db, &libraries, next.unwrap(), 1000).await.unwrap();
+        assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), vec![1]);
+        assert_eq!(next, None);
+    }
 }
