@@ -320,9 +320,14 @@ impl UserMutation {
 
     async fn update_user(&self, ctx: &Context<'_>, id: i64, input: UserPatch) -> ApiResult<User> {
         let (state, admin) = (ctx.state(), ctx.admin()?);
+        let revoked_sessions = input.password.is_some() && id != admin.id;
 
         if let Some((old, new)) = apply_user_patch(&state.db, admin.id, id, input).await? {
             tracing::info!("{} renamed {old:?} to {new:?}", admin.username);
+        }
+
+        if revoked_sessions {
+            state.events.send(Event::SessionsChanged { user_id: id });
         }
 
         state.events.send(Event::UsersChanged);
