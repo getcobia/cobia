@@ -18,8 +18,7 @@ import { Button, Press } from '../../../src/components/ui'
 import { Squircle } from '../../../src/effects/Squircle'
 import { useMotion } from '../../../src/effects/motion'
 import type { NotificationKind } from '../../../src/gql/graphql'
-import { useFollow } from '../../../src/nav'
-import { useInbox, useMarkRead, useRemove } from '../../../src/notifications'
+import { useFollowNotice, useInbox, useMarkRead, useRemove } from '../../../src/notifications'
 import { type Notice, useNow } from '../../../src/queries'
 import type { Tokens } from '@cobia/shared/theme'
 import { useTheme } from '../../../src/theme/ThemeProvider'
@@ -40,7 +39,7 @@ export default function Notifications() {
   const { data, refetch } = useInbox()
   const read = useMarkRead()
   const remove = useRemove()
-  const follow = useFollow()
+  const open = useFollowNotice()
   const now = useNow(30_000)
   const motion = useMotion()
   const { tokens } = useTheme()
@@ -48,10 +47,6 @@ export default function Notifications() {
   const items = data?.items ?? []
   const fresh = items.filter((n) => n.readAt == null)
   const earlier = items.filter((n) => n.readAt != null)
-  const open = (n: Notice) => {
-    if (n.readAt == null) read.mutate([n.id])
-    follow(n.link)
-  }
   return (
     <Page
       title="Notifications"
