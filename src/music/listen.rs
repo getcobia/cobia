@@ -10,7 +10,7 @@ use rand::RngCore;
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::SqlitePool;
-use tokio::sync::broadcast;
+use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
 use crate::db::now;
 use crate::together::{
@@ -19,6 +19,9 @@ use crate::together::{
 
 pub const MAX_QUEUE: usize = 2000;
 pub const QUEUE_TOO_LONG: &str = "the room queue can hold up to 2000 tracks";
+
+const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(15);
+const CHECKPOINT_RETRY: Duration = Duration::from_secs(1);
 
 struct Member {
     id: u64,
@@ -109,6 +112,7 @@ struct State {
     action: Option<(u64, u64, String, &'static str)>,
     seq: u64,
     access_revision: u64,
+    playback_revision: u64,
 }
 
 impl State {
@@ -160,6 +164,10 @@ impl State {
             self.clock.position = over;
             self.clock.at = t;
             moved = true;
+        }
+
+        if moved {
+            self.playback_revision += 1;
         }
 
         moved
@@ -217,11 +225,18 @@ impl State {
 
 pub type Refusal = &'static str;
 
+struct Checkpoint {
+    revision: u64,
+    saved_at: Instant,
+    retry_at: Instant,
+}
+
 pub struct Room {
     pub code: String,
     st: Mutex<State>,
     tx: broadcast::Sender<RoomUpdate>,
     next_member: AtomicU64,
+    checkpoint: Arc<AsyncMutex<Checkpoint>>,
 }
 
 impl Room {
@@ -310,7 +325,7 @@ impl Room {
         self.lock().info.queue.contains(&track_id)
     }
 
-    pub fn command(&self, member: u64, cmd: Command) -> Result<(), Refusal> {
+    fn command(&self, member: u64, cmd: Command) -> Result<(), Refusal> {
         let controlled = !matches!(
             cmd,
             Command::Ping { .. }
@@ -333,6 +348,7 @@ impl Room {
 
                 self.change(|st, t| {
                     st.clock = Clock { paused: false, running: false, position, at: t, rate: 1.0 };
+                    st.playback_revision += 1;
                     st.act(member, "play");
                 })
             },
@@ -341,6 +357,7 @@ impl Room {
 
                 self.change(|st, t| {
                     st.clock = Clock { paused: true, running: false, position, at: t, rate: 1.0 };
+                    st.playback_revision += 1;
                     st.act(member, "pause");
                 })
             },
@@ -351,6 +368,7 @@ impl Room {
                     st.clock.position = position;
                     st.clock.at = t;
                     st.clock.running = false;
+                    st.playback_revision += 1;
 
                     for m in st.members.iter_mut().filter(|m| m.status == Status::Ready) {
                         m.status = Status::Buffering;
@@ -602,6 +620,7 @@ impl Rooms {
         settings: Settings,
         clock: Clock,
     ) -> Room {
+        let at = Instant::now();
         Room {
             code,
             st: Mutex::new(State {
@@ -615,9 +634,11 @@ impl Rooms {
                 action: None,
                 seq: 0,
                 access_revision: 0,
+                playback_revision: 0,
             }),
             tx: broadcast::channel(64).0,
             next_member: AtomicU64::new(1),
+            checkpoint: Arc::new(AsyncMutex::new(Checkpoint { revision: 0, saved_at: at, retry_at: at })),
         }
     }
 
@@ -704,13 +725,44 @@ impl Rooms {
         Ok(room)
     }
 
+    pub async fn command(&self, db: &SqlitePool, room: &Room, member: u64, cmd: Command) -> Result<(), Refusal> {
+        let persist = matches!(
+            cmd,
+            Command::Play { .. }
+                | Command::Pause { .. }
+                | Command::Seek { .. }
+                | Command::Skip { .. }
+                | Command::Remove { .. }
+                | Command::Move { .. }
+        );
+        room.command(member, cmd)?;
+
+        if persist && let Err(e) = self.save(db, room).await {
+            tracing::warn!("can't save the room: {e}");
+        }
+
+        Ok(())
+    }
+
     pub async fn save(&self, db: &SqlitePool, room: &Room) -> sqlx::Result<()> {
-        let (info, settings, clock) = {
+        let mut checkpoint = room.checkpoint.lock().await;
+        Self::write_checkpoint(db, room, &mut checkpoint).await
+    }
+
+    async fn write_checkpoint(db: &SqlitePool, room: &Room, checkpoint: &mut Checkpoint) -> sqlx::Result<()> {
+        let (info, settings, position, paused, revision, saved_at) = {
             let st = room.lock();
             if st.ended {
                 return Ok(());
             }
-            (st.info.clone(), st.settings.clone(), st.clock)
+            (
+                st.info.clone(),
+                st.settings.clone(),
+                st.clock.position_at(now_ms()),
+                st.clock.paused,
+                st.playback_revision,
+                Instant::now(),
+            )
         };
 
         sqlx::query(
@@ -722,14 +774,39 @@ impl Rooms {
         .bind(info.public)
         .bind(serde_json::to_string(&info.invited).unwrap_or_else(|_| "[]".into()))
         .bind(serde_json::to_string(&settings).unwrap_or_else(|_| "{}".into()))
-        .bind(clock.position_at(now_ms()))
-        .bind(clock.paused)
+        .bind(position)
+        .bind(paused)
         .bind(now())
         .bind(&room.code)
         .execute(db)
         .await?;
 
+        *checkpoint = Checkpoint { revision, saved_at, retry_at: saved_at };
         Ok(())
+    }
+
+    fn checkpoint(db: &SqlitePool, room: &Arc<Room>) {
+        let Ok(mut checkpoint) = room.checkpoint.clone().try_lock_owned() else {
+            return;
+        };
+        let due = {
+            let st = room.lock();
+            checkpoint.revision != st.playback_revision
+                || (st.clock.running && checkpoint.saved_at.elapsed() >= CHECKPOINT_INTERVAL)
+        };
+
+        if !due || Instant::now() < checkpoint.retry_at {
+            return;
+        }
+
+        let db = db.clone();
+        let room = room.clone();
+        tokio::spawn(async move {
+            if let Err(e) = Self::write_checkpoint(&db, &room, &mut checkpoint).await {
+                checkpoint.retry_at = Instant::now() + CHECKPOINT_RETRY;
+                tracing::warn!("can't save the room: {e}");
+            }
+        });
     }
 
     pub async fn end(&self, db: &SqlitePool, code: &str) -> sqlx::Result<()> {
@@ -786,8 +863,9 @@ impl Rooms {
                 interval.tick().await;
                 let rooms: Vec<Arc<Room>> = self.map().values().cloned().collect();
 
-                for r in rooms.iter().filter(|r| !r.is_empty()) {
+                for r in rooms.into_iter().filter(|r| !r.is_empty()) {
                     r.tick();
+                    Self::checkpoint(&db, &r);
                 }
 
                 ticks += 1;
@@ -975,5 +1053,115 @@ mod tests {
         assert_eq!(room.lock().durations, HashMap::from([(3, 180.0)]));
         room.command(member, Command::Remove { index: 0 }).unwrap();
         assert!(room.lock().durations.is_empty());
+    }
+
+    async fn database() -> SqlitePool {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO users (id, handle, username, password_hash, created_at) VALUES (1, 'host', 'host', '', 0)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO tracks (id, library, path, size, mtime, album_key, title, artist, album, duration, codec, suffix, added_at)
+             VALUES (1, 'music', '1.mp3', 1, 0, 'album', 'First', 'Artist', 'Album', 10, 'mp3', 'mp3', 0),
+                    (2, 'music', '2.mp3', 1, 0, 'album', 'Second', 'Artist', 'Album', 60, 'mp3', 'mp3', 0)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        db
+    }
+
+    async fn playing_room(db: &SqlitePool, rooms: &Rooms) -> (Arc<Room>, u64) {
+        let room = rooms
+            .create(
+                db,
+                NewRoom {
+                    host_id: 1,
+                    host_name: "host".into(),
+                    tracks: vec![(1, 10.0), (2, 60.0)],
+                    current: 0,
+                    position: 0.0,
+                    paused: false,
+                    public: false,
+                },
+            )
+            .await
+            .unwrap();
+        let member = room.join("host".into(), Some(1), None).unwrap();
+        (room, member)
+    }
+
+    #[tokio::test]
+    async fn restores_pause_and_seek_with_listeners_connected() {
+        let db = database().await;
+        let rooms = Rooms::default();
+        let (room, member) = playing_room(&db, &rooms).await;
+
+        for (command, position) in [(Command::Pause { position: 3.0 }, 3.0), (Command::Seek { position: 7.0 }, 7.0)] {
+            rooms.command(&db, &room, member, command).await.unwrap();
+
+            let restored = Rooms::default().open(&db, &room.code).await.unwrap().unwrap();
+            let st = restored.lock();
+            assert_eq!(st.info.queue[st.info.current], 1);
+            assert!(st.clock.paused);
+            assert_eq!(st.clock.position, position);
+        }
+    }
+
+    #[tokio::test]
+    async fn checkpoints_running_position_at_intervals() {
+        let db = database().await;
+        let rooms = Rooms::default();
+        let (room, _) = playing_room(&db, &rooms).await;
+        room.lock().clock.position = 5.0;
+
+        Rooms::checkpoint(&db, &room);
+        let restored = Rooms::default().open(&db, &room.code).await.unwrap().unwrap();
+        assert_eq!(restored.lock().clock.position, 0.0);
+
+        room.checkpoint.lock().await.saved_at -= CHECKPOINT_INTERVAL;
+        Rooms::checkpoint(&db, &room);
+        drop(room.checkpoint.lock().await);
+
+        let restored = Rooms::default().open(&db, &room.code).await.unwrap().unwrap();
+        let st = restored.lock();
+        assert_eq!(st.info.queue[st.info.current], 1);
+        assert!(!st.clock.paused);
+        assert!((5.0..8.0).contains(&st.clock.position));
+    }
+
+    #[tokio::test]
+    async fn restores_after_natural_advance_with_listeners_connected() {
+        let db = database().await;
+        let rooms = Arc::new(Rooms::default());
+        let (room, _) = playing_room(&db, &rooms).await;
+
+        {
+            let mut st = room.lock();
+            st.clock.position = 12.0;
+            st.clock.at = now_ms();
+        }
+
+        rooms.spawn(db.clone());
+        let checkpoint = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let restored = Rooms::default().open(&db, &room.code).await.unwrap().unwrap();
+                if restored.info().current == 1 {
+                    break restored;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+
+        assert_eq!(room.info().current, 1);
+        let restored = checkpoint.expect("restart should restore the second track");
+        let st = restored.lock();
+        assert_eq!(st.info.queue[st.info.current], 2);
+        assert!((2.0..5.0).contains(&st.clock.position));
     }
 }
