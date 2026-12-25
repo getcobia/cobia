@@ -10,6 +10,7 @@ import { clipName, useRendering } from '../lib/clips'
 import { relative, useNow } from '../lib/downloads'
 import { type Inbox, type Notice, type NoticeKind, onArrival, pillNotices, useInbox, useMarkRead, useRemove } from '../lib/notifications'
 import { Avatar } from './Avatar'
+import { toastError } from './feedback'
 import { Squircle } from './Squircle'
 import { Button, IconButton, Panel, Popover } from './ui'
 
@@ -131,7 +132,18 @@ function InboxPanel({ inbox, renders, loadFailed, onRetry, onClose }: {
     matchMedia('(prefers-reduced-motion: reduce)').matches ? fn() : setTimeout(fn, ms)
   const drop = (id: number) => {
     setGone((g) => (g === 'all' ? g : new Set(g).add(id)))
-    later(() => (remove.mutate(id), setCleared(true)), FOLD)
+    later(() => {
+      setCleared(true)
+      void remove.mutateAsync(id).catch((error) => {
+        setGone((g) => {
+          if (g === 'all') return g
+          const next = new Set(g)
+          next.delete(id)
+          return next
+        })
+        toastError(error)
+      })
+    }, FOLD)
   }
   const clear = () => {
     setGone('all')
