@@ -25,7 +25,7 @@ struct Item {
 pub struct Epub {
     zip: ZipArchive<File>,
     pub meta: Meta,
-    spine: Vec<String>,
+    spine: Vec<(String, bool)>,
     nav: Option<String>,
     ncx: Option<String>,
 }
@@ -202,10 +202,8 @@ impl Epub {
                         },
                         "spine" => toc_id = attr(&e, "toc"),
                         "itemref" => {
-                            if attr(&e, "linear").as_deref() != Some("no")
-                                && let Some(id) = attr(&e, "idref")
-                            {
-                                spine_ids.push(id);
+                            if let Some(id) = attr(&e, "idref") {
+                                spine_ids.push((id, attr(&e, "linear").as_deref() == Some("no")));
                             }
                         },
                         "meta" if in_metadata => {
@@ -296,7 +294,11 @@ impl Epub {
             self.meta.series_index = refined(id, "group-position").and_then(|p| p.trim().parse().ok());
         }
 
-        self.spine = spine_ids.iter().filter_map(|id| manifest.get(id)).map(|i| i.path.clone()).collect();
+        self.spine = spine_ids
+            .into_iter()
+            .filter_map(|(id, supplement)| Some((manifest.get(&id)?.path.clone(), supplement)))
+            .collect();
+        self.spine.sort_by_key(|(_, supplement)| *supplement);
         self.nav =
             manifest.values().find(|i| i.properties.split_whitespace().any(|p| p == "nav")).map(|i| i.path.clone());
         self.ncx = toc_id
@@ -349,13 +351,17 @@ impl Epub {
     pub fn document(&mut self) -> Document {
         let mut b = Builder::new();
 
-        for file in self.spine.clone() {
+        for (file, supplement) in self.spine.clone() {
             let Some(bytes) = self.resource(&file) else {
                 tracing::debug!("{file} is in the spine but not in the book");
                 continue;
             };
 
-            b.start_file(&file);
+            if supplement {
+                b.start_supplement(&file);
+            } else {
+                b.start_file(&file);
+            }
             let resolve = |href: &str| link(&file, href);
             Walker::new(&mut b, Dialect::Html, &resolve).walk(&String::from_utf8_lossy(&bytes));
         }
@@ -554,6 +560,39 @@ mod tests {
         let meta = metadata(&format!("{series}{calibre}"));
         assert_eq!(meta.series.as_deref(), Some("Custom"));
         assert_eq!(meta.series_index, Some(3.0));
+    }
+
+    #[test]
+    fn non_linear_notes_link_both_ways_without_extending_the_book() {
+        use std::io::Write;
+
+        let path = std::env::temp_dir().join(format!("{}.epub", uuid::Uuid::new_v4()));
+        let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+        for (file, text) in [
+            ("META-INF/container.xml", r#"<container><rootfile full-path="book.opf"/></container>"#),
+            (
+                "book.opf",
+                r#"<package><manifest>
+                <item id="a" href="a.xhtml"/><item id="n" href="notes.xhtml"/><item id="b" href="b.xhtml"/>
+                </manifest><spine><itemref idref="a"/><itemref idref="n" linear="no"/><itemref idref="b"/></spine></package>"#,
+            ),
+            ("a.xhtml", r#"<body><p id="ref">See <a href="notes.xhtml#n">1</a></p></body>"#),
+            ("notes.xhtml", r#"<body><h1>Notes</h1><p id="n">Note <a href="a.xhtml#ref">back</a></p></body>"#),
+            ("b.xhtml", "<body><p>End</p></body>"),
+        ] {
+            zip.start_file(file, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        drop(zip.finish().unwrap());
+        let doc = Epub::open(&path).unwrap().document();
+        std::fs::remove_file(path).unwrap();
+
+        assert_eq!(doc.length, 8);
+        assert_eq!(doc.blocks.len(), 2);
+        assert_eq!(doc.blocks[1].at, 5);
+        assert!(doc.chapters.is_empty());
+        assert_eq!(doc.blocks[0].s[1].to, Some(3));
+        assert_eq!(doc.supplements[0][1].s[1].to, Some(0));
     }
 
     #[test]
