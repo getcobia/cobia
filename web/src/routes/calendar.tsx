@@ -46,17 +46,24 @@ export function weekBounds(anchor: Date, offset: number) {
   return { start, end, days }
 }
 
+export function calendarWeek(now: number, offset: number) {
+  const { start, end, days } = weekBounds(new Date(now), offset)
+  const range = `${days[0].toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${days[6].toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
+  return { start, end, days, range }
+}
+
 export function entriesForDay<T extends { airAt: number }>(entries: readonly T[], day: Date) {
   const start = day.getTime()
   const end = addLocalDays(day, 1).getTime()
   return entries.filter((e) => e.airAt * 1000 >= start && e.airAt * 1000 < end)
 }
 
-function CalendarPage() {
+export function CalendarPage() {
   useTitle('Calendar')
   const [offset, setOffset] = useState(0)
   const now = useNow(1000)
-  const { start, end, days } = useMemo(() => weekBounds(new Date(), offset), [offset])
+  const currentWeek = weekStart(new Date(now)).getTime()
+  const { start, end, days, range } = useMemo(() => calendarWeek(currentWeek, offset), [currentWeek, offset])
   const { data } = useQuery({
     queryKey: ['calendar', start.getTime()],
     queryFn: () => calendar(start.getTime() / 1000, end.getTime() / 1000),
@@ -77,7 +84,6 @@ function CalendarPage() {
   const next = soon?.find((e) => heroWorthy(e, now))
   const later = next ? (soon ?? []).filter((e) => e.airAt > next.airAt).slice(0, 3) : []
   const today = startOfDay(new Date(now)).getTime()
-  const range = `${days[0].toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${days[6].toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
 
   return (
     <Page wide>
