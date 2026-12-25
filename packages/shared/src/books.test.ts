@@ -35,6 +35,16 @@ test('percent reaches 100 only at the end', () => {
   expect(percent(5, 0)).toBe(0)
 })
 
+test('percent keeps exact whole percentage boundaries', () => {
+  for (const scale of [1, 10, 100]) {
+    const length = 100 * scale
+    for (let pct = 0; pct <= 100; pct++) {
+      expect(percent(pct * scale, length)).toBe(pct)
+    }
+    expect(percent(length - 1, length)).toBe(99)
+  }
+})
+
 test('finds the chapter', () => {
   expect(chapterAt(doc.chapters, 19)?.title).toBe('One')
   expect(chapterAt(doc.chapters, 25)?.title).toBe('Two')
