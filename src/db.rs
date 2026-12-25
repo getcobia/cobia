@@ -16,11 +16,16 @@ pub async fn open(path: &Path) -> anyhow::Result<SqlitePool> {
         .foreign_keys(true)
         .collation("genre_nocase", |left, right| focaccia::CaseFold::Full.casecmp(left, right))
         .busy_timeout(std::time::Duration::from_secs(10))
-        .pragma("cache_size", "-32000")
-        .pragma("mmap_size", "268435456")
+        .pragma("cache_size", "-2000")
+        .pragma("mmap_size", "67108864")
         .pragma("temp_store", "MEMORY");
 
-    let pool = SqlitePoolOptions::new().max_connections(16).connect_with(options).await?;
+    let pool = SqlitePoolOptions::new()
+        .max_connections(8)
+        .min_connections(1)
+        .idle_timeout(std::time::Duration::from_secs(60))
+        .connect_with(options)
+        .await?;
     sqlx::migrate!("./migrations").run(&pool).await?;
     Ok(pool)
 }
