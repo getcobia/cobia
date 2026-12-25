@@ -22,7 +22,15 @@ mock.module('expo-secure-store', () => ({
     secure.delete(key)
   },
 }))
-mock.module('./storage', () => ({ read: (key: string) => (key === 'servers' ? [restored] : null), write: () => {} }))
+mock.module('react-native', () => ({ Linking: {}, AppState: { currentState: 'background' }, PermissionsAndroid: {}, TurboModuleRegistry: { get: () => null } }))
+let last: Record<string, number> = {}
+mock.module('./storage', () => ({
+  read: (key: string) => (key === 'servers' ? [restored] : null),
+  write: () => {},
+  stored: (key: string) => key === 'notify.last'
+    ? { get: () => last, set: (value: typeof last) => { last = value } }
+    : { get: () => true },
+}))
 const { apiOf, forget, save, servers, tokenOf } = await import('./servers')
 
 test('a late authentication failure only invalidates the client that made the request', async () => {
@@ -69,4 +77,37 @@ test('forget cannot erase an immediate sign-in to the same account', async () =>
   forget(id)
   expect(await save(url, user, 'fresh')).toBe(id)
   expect(secure.get(`token.${id}`)).toBe('fresh')
+})
+
+test('signing in with the task registered initializes only new inboxes', async () => {
+  for (const id of [...servers().signedIn]) forget(id)
+  const account = { id: 1, username: 'reader' }
+  const a = await save('https://a.test', account, 'a')
+  const b = await save('https://b.test', account, 'b')
+  last = { [a]: 1 }
+  const posted: number[] = []
+  mock.module('expo-background-task', () => ({}))
+  mock.module('expo-task-manager', () => ({ defineTask: () => {}, isTaskRegisteredAsync: async () => true }))
+  mock.module('../modules/notify', () => ({
+    postNotices: (_id: string, _name: string, items: { id: number }[]) => posted.push(...items.map((n) => n.id)),
+  }))
+  mock.module('./notifications', () => ({ InboxQuery: 'inbox' }))
+  const { check, startBackgroundChecks } = await import('./background')
+  const inbox = (...ids: number[]) => Response.json({ data: { notifications: { items: ids.map((id) => ({ id })) } } })
+  const fetch = spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(inbox(10))
+    .mockResolvedValueOnce(inbox(2))
+    .mockResolvedValueOnce(inbox(11))
+    .mockResolvedValueOnce(inbox(2))
+    .mockResolvedValueOnce(inbox(11))
+  try {
+    await startBackgroundChecks()
+    expect(last).toEqual({ [a]: 1, [b]: 10 })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    await check()
+    await check()
+    expect(posted.sort((x, y) => x - y)).toEqual([2, 11])
+  } finally {
+    fetch.mockRestore()
+  }
 })
