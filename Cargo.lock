@@ -772,6 +772,7 @@ dependencies = [
  "chacha20poly1305",
  "chardetng",
  "clap",
+ "cobia-logging",
  "cobia-theme",
  "dirs",
  "ebur128",
@@ -844,6 +845,17 @@ dependencies = [
  "rubato",
  "symphonia",
  "symphonia-adapter-libopus",
+]
+
+[[package]]
+name = "cobia-logging"
+version = "0.43.1"
+dependencies = [
+ "nu-ansi-term",
+ "time",
+ "tracing",
+ "tracing-log",
+ "tracing-subscriber",
 ]
 
 [[package]]

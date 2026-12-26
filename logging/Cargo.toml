@@ -1,0 +1,16 @@
+[package]
+name = "cobia-logging"
+description = "The log format, shared by the server and the desktop app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+nu-ansi-term = "0.50"
+time = { version = "0.3", features = ["formatting", "macros", "local-offset"] }
+tracing = "0.1"
+tracing-log = "0.2"
+tracing-subscriber = { version = "0.3", features = ["fmt", "ansi", "registry"] }

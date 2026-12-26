@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use std::fs::{self, File};
-use std::io::{self, IsTerminal};
+use std::io;
 use std::sync::{Arc, Mutex};
 
+use cobia_logging::Format;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::prelude::*;
 use tracing_subscriber::{EnvFilter, reload};
@@ -87,13 +88,19 @@ pub fn init(paths: &Paths, initial_level: &str) -> anyhow::Result<LogHandle> {
 
     tracing_subscriber::registry()
         .with(filter)
+        // The layers share the text of spans, so the one without colours has to write it.
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(SharedFile(Arc::new(Mutex::new(file))))
+                .with_ansi(false)
+                .event_format(Format::Full),
+        )
         .with(
             tracing_subscriber::fmt::layer()
                 .with_writer(io::stderr)
-                .with_ansi(io::stderr().is_terminal())
-                .with_target(false),
+                .with_ansi(cobia_logging::stderr_colors())
+                .event_format(Format::stderr()),
         )
-        .with(tracing_subscriber::fmt::layer().with_writer(SharedFile(Arc::new(Mutex::new(file)))).with_ansi(false))
         .init();
 
     Ok(LogHandle { reload, env_override })
