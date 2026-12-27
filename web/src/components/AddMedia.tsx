@@ -381,7 +381,7 @@ export function AddMediaDialog({
           </>
         )}
 
-        {asking && matching.length > 0 && !item.requested && (
+        {asking && matching.length > 0 && !item.requested && !item.downloading && !item.inLibrary && (
           <Field label="A note for the admin (optional)">
             <Input value={note} onChange={(e) => setNote(e.target.value)} />
           </Field>
@@ -403,9 +403,9 @@ export function AddMediaDialog({
           Cancel
         </Button>
         {asking && (
-          <Button variant="primary" disabled={!library || ask.isPending || item.requested || item.downloading} onClick={() => ask.mutate()}>
+          <Button variant="primary" disabled={!library || ask.isPending || item.inLibrary || item.requested || item.downloading} onClick={() => ask.mutate()}>
             <Send className="size-4" />
-            {item.requested ? 'Requested' : item.downloading ? 'Downloading' : ask.isPending ? 'Asking…' : 'Request'}
+            {item.inLibrary ? 'In your library' : item.requested ? 'Requested' : item.downloading ? 'Downloading' : ask.isPending ? 'Asking…' : 'Request'}
           </Button>
         )}
         {may === 'download' && (

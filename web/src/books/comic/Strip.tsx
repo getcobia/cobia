@@ -36,6 +36,7 @@ export function Strip({
   const { aspect, learn } = useAspects(pages)
   // Where it's read to, as a page and how far down it: kept in place when the pages change size.
   const here = useRef({ page: start, into: 0 })
+  const anchor = useRef<{ page: number; top: number } | null>(null)
   const report = useRef(onPage)
   report.current = onPage
 
@@ -55,6 +56,14 @@ export function Strip({
     scroll: (by) => scroller.current?.scrollBy({ top: by * scroller.current.clientHeight * 0.85, behavior: 'smooth' }),
   }))
 
+  useLayoutEffect(() => {
+    const a = anchor.current
+    if (!a) return
+    anchor.current = null
+    const el = scroller.current
+    const page = column.current?.children[a.page] as HTMLElement | undefined
+    if (el && page) el.scrollTop += page.offsetTop - a.top
+  })
   useLayoutEffect(() => placeRef.current(), [width])
   useEffect(() => {
     const el = scroller.current
@@ -105,7 +114,22 @@ export function Strip({
     <div ref={scroller} tabIndex={-1} className="absolute inset-0 overflow-y-auto overscroll-contain outline-none" onClick={(e) => !(e.target as Element).closest('button, a') && onTap()}>
       <div ref={column} className="relative mx-auto" style={{ width: `min(100%, ${STRIP_WIDTHS[width]})` }}>
         {pages.map((p, i) => (
-          <PageImage key={i} src={url(p)} number={i + 1} lazy className="w-full" style={{ aspectRatio: aspect(i) }} onAspect={(a) => learn(i, a)} />
+          <PageImage
+            key={i}
+            src={url(p)}
+            number={i + 1}
+            lazy
+            className="w-full"
+            style={{ aspectRatio: aspect(i) }}
+            onAspect={(a) => {
+              if (p.w || Math.abs(aspect(i) - a) < 0.005) return
+              if (i < here.current.page && !anchor.current) {
+                const page = column.current?.children[here.current.page] as HTMLElement | undefined
+                if (page) anchor.current = { page: here.current.page, top: page.offsetTop }
+              }
+              learn(i, a)
+            }}
+          />
         ))}
       </div>
       <div className="grid min-h-[60vh] place-items-center p-6 pb-32">{end}</div>

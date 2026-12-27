@@ -177,6 +177,7 @@ function RequestRow({ r }: { r: MediaRequest }) {
     void qc.invalidateQueries({ queryKey: ['requests'] })
     void qc.invalidateQueries({ queryKey: ['calendar'] })
     void qc.invalidateQueries({ queryKey: ['discover'] })
+    void qc.invalidateQueries({ queryKey: ['addMedia'] })
   }
   const approve = useMutation({
     mutationFn: () => request(Approve, { id: r.id }),

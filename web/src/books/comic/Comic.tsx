@@ -125,6 +125,7 @@ function Comic({ book, doc, from }: { book: BookDetail; doc: BookDocument; from?
   )
   const go = useCallback(
     (to: number) => {
+      if (views.length === 0) return
       if (to >= views.length) {
         if (!strip) setEnded(true)
       } else goToPage(views[Math.max(0, to)][0])
@@ -277,7 +278,19 @@ function Comic({ book, doc, from }: { book: BookDetail; doc: BookDocument; from?
           <IconButton label="Pages (P)" onClick={() => setGrid(true)}>
             <LayoutGrid className="size-4.5" />
           </IconButton>
-          <Settings prefs={prefs} look={look} editions={editions} current={book.id} onEdition={toEdition} onPrefs={change} onLook={restyle} onOpenChange={setOpen} />
+          <Settings
+            prefs={prefs}
+            look={look}
+            editions={editions}
+            current={book.id}
+            onEdition={toEdition}
+            onPrefs={(by) => {
+              if (strip && by.layout && by.layout !== 'strip') setEnded(false)
+              change(by)
+            }}
+            onLook={restyle}
+            onOpenChange={setOpen}
+          />
           <IconButton label={fullscreen ? 'Leave full screen (F)' : 'Full screen (F)'} onClick={toggleFullscreen} className="max-sm:hidden">
             {fullscreen ? <Minimize className="size-4.5" /> : <Maximize className="size-4.5" />}
           </IconButton>

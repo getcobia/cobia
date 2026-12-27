@@ -180,7 +180,7 @@ function BookPage() {
           </div>
         )}
 
-        <p className="text-xs leading-relaxed text-ink-3">
+        <p className="mt-8 text-xs leading-relaxed text-ink-3">
           {[
             book.publisher,
             book.published && `Published ${book.published}`,

@@ -90,7 +90,7 @@ export function Pager({
       if (z.z <= 1.02) return { ...WHOLE, smooth: z.smooth }
       const box = boxOf(views[at] ?? [])
       const mx = Math.max(0, (box.width * z.z - size.w) / 2)
-      const my = Math.max(0, (Math.min(box.height, size.h) * z.z - size.h) / 2)
+      const my = Math.max(0, (box.height * z.z - size.h) / 2)
       return { ...z, x: Math.max(-mx, Math.min(mx, z.x)), y: Math.max(-my, Math.min(my, z.y)) }
     },
     [boxOf, views, at, size],
@@ -116,7 +116,11 @@ export function Pager({
       el.scrollBy({ top: by * el.clientHeight * 0.85, behavior: 'smooth' })
       return true
     },
-    zoom: (by) => (by === 0 ? setZoom(WHOLE) : zoomTo(zoom.z * (by > 0 ? 1.5 : 1 / 1.5), 0, 0, true, zoom)),
+    zoom: (by) => {
+      if (at >= views.length) return
+      if (by === 0) setZoom(WHOLE)
+      else zoomTo(zoom.z * (by > 0 ? 1.5 : 1 / 1.5), 0, 0, true, zoom)
+    },
     zoomed: () => zoom.z > 1,
   }))
 
@@ -144,6 +148,7 @@ export function Pager({
     if (!g || !pointers.current.has(e.pointerId)) return
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     if (g.pinch) {
+      if (at >= views.length) return
       const [a, b] = [...pointers.current.values()]
       if (!b) return
       const p = middle(g.x, g.y)
@@ -190,6 +195,7 @@ export function Pager({
         const p = middle(e.clientX, e.clientY)
         if (g.zoom.z > 1) setZoom(WHOLE)
         else zoomTo(2.5, p.x, p.y, true, g.zoom)
+        return
       }
       return onTap()
     }
@@ -207,6 +213,7 @@ export function Pager({
     if ((e.target as Element).closest('[data-scrolls]') && !e.ctrlKey) return
     if (e.ctrlKey) {
       e.preventDefault()
+      if (at >= views.length) return
       const p = middle(e.clientX, e.clientY)
       return zoomTo(zoom.z * Math.exp(-e.deltaY / 250), p.x, p.y, false, zoom)
     }

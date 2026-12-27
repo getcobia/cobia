@@ -31,7 +31,7 @@ export function Contents({
       )}
     >
       {(close) => (
-        <Panel className="max-h-[70vh] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto p-1.5">
+        <Panel className="over-pages max-h-[70vh] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto p-1.5">
           {chapters.map((c, i) => (
             <button
               key={i}
