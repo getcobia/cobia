@@ -5,7 +5,8 @@
 // the same one.
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, ChevronLeft, LayoutGrid, Maximize, Minimize } from 'lucide-react'
+import { useNavigate } from '@tanstack/react-router'
+import { ChevronLeft, LayoutGrid, Maximize, Minimize } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type BookDocument, chapterAt, createProgressSaver, fileUrl, nextInSeries } from '@cobia/shared/books'
 import { type ComicPage, pageAt, pageLabel, pagesOf, positionAt, viewOf, viewsOf } from '@cobia/shared/comics'
@@ -28,7 +29,8 @@ const BACKDROPS = { theme: undefined, black: '#000000', white: '#ffffff' }
 /** Views past the ones laid out whose pages are fetched before they're turned to. */
 const AHEAD = [3, 4]
 
-export function ComicReader({ book }: { book: BookDetail }) {
+/** `page`, counted from 1, opens it there rather than where it was left. */
+export function ComicReader({ book, page }: { book: BookDetail; page?: number }) {
   const { data: doc, error, refetch, isFetching } = useQuery(contentQuery(book.content))
   // The shell steps aside, as it does for the text reader's focus mode.
   useEffect(() => {
@@ -49,7 +51,7 @@ export function ComicReader({ book }: { book: BookDetail }) {
   return (
     <div className="fixed inset-0 z-30 bg-canvas text-ink">
       {doc ? (
-        <Comic book={book} doc={doc} />
+        <Comic book={book} doc={doc} from={page} />
       ) : (
         <div className="grid h-full place-items-center text-ink-3">
           <Spinner />
@@ -59,17 +61,22 @@ export function ComicReader({ book }: { book: BookDetail }) {
   )
 }
 
-function Comic({ book, doc }: { book: BookDetail; doc: BookDocument }) {
+function Comic({ book, doc, from }: { book: BookDetail; doc: BookDocument; from?: number }) {
   const qc = useQueryClient()
   const pages = useMemo(() => pagesOf(doc), [doc])
-  const { prefs, look, change, restyle } = useComicPrefs(book, doc, pages)
+  const { prefs, look, change, restyle } = useComicPrefs(book, doc)
   const strip = prefs.layout === 'strip'
   const rtl = prefs.rtl && !strip
   const views = useMemo(() => viewsOf(pages, prefs), [pages, prefs])
-  const start = useRef(book.reading && !book.reading.finished ? pageAt(book.reading.position, pages.length) : 0)
-  const [page, setPage] = useState(start.current)
+  const left = useRef(book.reading && !book.reading.finished ? pageAt(book.reading.position, pages.length) : 0)
+  const [page, setPage] = useState(() => (from ? pageAt(from - 1, pages.length) : left.current))
   // Past the last page, or (in a strip) at the bottom of it.
   const [ended, setEnded] = useState(false)
+  // Reloading goes back to where it's been read to since.
+  const navigate = useNavigate()
+  useEffect(() => {
+    if (from) void navigate({ to: '/read/$id', params: { id: String(book.id) }, search: {}, replace: true })
+  }, [from, navigate, book.id])
   const view = viewOf(views, page)
   const at = ended && !strip ? views.length : view
   const pager = useRef<PagerHandle>(null)
@@ -85,7 +92,7 @@ function Comic({ book, doc }: { book: BookDetail; doc: BookDocument }) {
       }),
     [book.id, qc],
   )
-  useEffect(() => saver.known(start.current), [saver])
+  useEffect(() => saver.known(left.current), [saver])
   const position = strip ? (ended ? doc.length : page) : positionAt(views, view, doc.length)
   useEffect(() => saver.update(position), [saver, position])
   useEffect(() => {
@@ -216,13 +223,6 @@ function Comic({ book, doc }: { book: BookDetail; doc: BookDocument }) {
     return () => window.removeEventListener('keydown', listen)
   }, [])
 
-  // Says which way it reads when that isn't the usual one, until the first page is turned.
-  const [hint, setHint] = useState(true)
-  useEffect(() => {
-    const t = setTimeout(() => setHint(false), 3200)
-    return () => clearTimeout(t)
-  }, [])
-
   const chapter = chapterAt(doc.chapters, page)
   const label = pageLabel(strip ? [page] : views[view])
   const end = <End book={book} next={next} onAgain={() => goToPage(0)} />
@@ -298,14 +298,6 @@ function Comic({ book, doc }: { book: BookDetail; doc: BookDocument }) {
           noRight={rtl ? at === 0 : at >= (strip ? views.length - 1 : views.length)}
         />
       </div>
-
-      {hint && rtl && at === viewOf(views, start.current) && (
-        <div className="pointer-events-none absolute inset-x-0 top-20 z-20 flex justify-center">
-          <p className="flex animate-[fade-out_3.2s_ease-in_both] items-center gap-2 rounded-full bg-float/90 px-3.5 py-1.5 text-xs text-ink-2 shadow-lg backdrop-blur-md">
-            <ArrowLeft className="size-3.5" /> Reads right to left
-          </p>
-        </div>
-      )}
 
       {grid && (
         <Grid

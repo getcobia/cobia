@@ -2,9 +2,9 @@
 // How comics are read on this device: the layout and direction are kept for
 // a series, how pages look for every comic.
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import type { BookDocument } from '@cobia/shared/books'
-import { type ComicPage, type ComicPrefs, defaultPrefs, prefsKey } from '@cobia/shared/comics'
+import { type ComicPrefs, defaultPrefs, prefsKey } from '@cobia/shared/comics'
 
 export type Fit = 'screen' | 'width'
 export type Backdrop = 'theme' | 'black' | 'white'
@@ -33,20 +33,11 @@ function save(key: string, value: object) {
   }
 }
 
-/** Room for two pages side by side. */
-const roomy = () => innerWidth >= 700 && innerWidth > innerHeight * 1.15
-
-export function useComicPrefs(book: { id: number; series?: string | null }, doc: BookDocument, pages: ComicPage[]) {
+export function useComicPrefs(book: { id: number; series?: string | null }, doc: BookDocument) {
   const key = prefsKey(book)
   const [chosen, setChosen] = useState<Partial<ComicPrefs>>(() => load(key))
   const [look, setLook] = useState<ComicLook>(() => ({ ...LOOK, ...load<ComicLook>(LOOK_KEY) }))
-  const [wide, setWide] = useState(roomy)
-  useEffect(() => {
-    const onResize = () => setWide(roomy())
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [])
-  const prefs = useMemo<ComicPrefs>(() => ({ ...defaultPrefs(doc, pages, wide), ...chosen }), [doc, pages, wide, chosen])
+  const prefs = useMemo<ComicPrefs>(() => ({ ...defaultPrefs(doc), ...chosen }), [doc, chosen])
   const change = useCallback(
     (by: Partial<ComicPrefs>) => {
       const next = { ...chosen, ...by }

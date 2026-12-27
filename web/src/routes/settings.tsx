@@ -438,7 +438,7 @@ function LibraryDialog({ library, onClose, onSaved }: { library: ConfigLibrary |
     path,
     kind,
     metadataProvider: video ? provider || null : null,
-    managed: video ? managed : false,
+    managed,
     profile: video ? profile || null : null,
     downloadPath: downloadPath.trim() || null,
   }
@@ -493,23 +493,25 @@ function LibraryDialog({ library, onClose, onSaved }: { library: ConfigLibrary |
             <Select value={provider} options={providers} onChange={setProvider} />
           </Field>
         )}
-        {settings?.downloads && video && (
+        {settings?.downloads && (
           <>
             <Row label="Managed" hint="Off = read-only">
               <Toggle label="Managed" checked={managed} onChange={setManaged} />
             </Row>
             {managed && (
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Quality profile">
-                  <Select
-                    value={profile}
-                    options={[
-                      { value: '', label: settings.profiles[0]?.name ? `First profile (${settings.profiles[0].name})` : 'Built-in' },
-                      ...settings.profiles.map((p) => ({ value: p.name, label: p.name })),
-                    ]}
-                    onChange={setProfile}
-                  />
-                </Field>
+                {video && (
+                  <Field label="Quality profile">
+                    <Select
+                      value={profile}
+                      options={[
+                        { value: '', label: settings.profiles[0]?.name ? `First profile (${settings.profiles[0].name})` : 'Built-in' },
+                        ...settings.profiles.map((p) => ({ value: p.name, label: p.name })),
+                      ]}
+                      onChange={setProfile}
+                    />
+                  </Field>
+                )}
                 <Field label="Download folder">
                   <Input value={downloadPath} onChange={(e) => setDownloadPath(e.target.value)} placeholder="Global download folder" />
                 </Field>

@@ -4,10 +4,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { BookOpen, Check, Download, ExternalLink, Highlighter, RefreshCw, Star, Undo2 } from 'lucide-react'
 import { type CSSProperties, useState } from 'react'
-import { percent, sameSeries } from '@cobia/shared/books'
+import { percent, related } from '@cobia/shared/books'
 import { language } from '@cobia/shared/format'
-import { type BookCard, BooksQuery, RefreshBook, SetBookFinished, bookQuery, byline, contentQuery, patchReading, volume } from '../books/api'
+import { BooksQuery, RefreshBook, SetBookFinished, bookQuery, byline, contentQuery, patchReading, volume } from '../books/api'
 import { BookCover, BookGrid, BookTile } from '../books/components'
+import { Previews } from '../books/comic/Previews'
 import { useBookQuotes } from '../books/quotes'
 import { Empty, Page, Section } from '../components/Page'
 import { TitleSkeleton } from '../components/Skeleton'
@@ -24,18 +25,6 @@ const providers: Record<string, string> = { 'apple-books': 'Apple Books', 'open-
 
 function size(bytes: number) {
   return bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`
-}
-
-/** The rest of its series, or else more by whoever wrote it. */
-function related(book: BookCard, all: BookCard[]): { title: string; books: BookCard[] } | null {
-  const others = all.filter((b) => b.id !== book.id)
-  if (book.series) {
-    const series = others.filter((b) => sameSeries(b.series, book.series))
-    if (series.length) return { title: `More in ${book.series}`, books: series }
-  }
-  const author = book.authors[0]
-  const by = author ? others.filter((b) => b.authors.includes(author)) : []
-  return by.length ? { title: `More by ${author}`, books: by } : null
 }
 
 function BookPage() {
@@ -172,7 +161,25 @@ function BookPage() {
           </div>
         )}
 
-        <p className="mt-8 text-xs leading-relaxed text-ink-3">
+        {comic && (
+          <div className="mt-10">
+            <Previews book={book} at={started ? r.position : null} />
+          </div>
+        )}
+
+        {others && (
+          <div className={comic ? '' : 'mt-12'}>
+            <Section title={others.title}>
+              <BookGrid>
+                {others.books.slice(0, 12).map((b) => (
+                  <BookTile key={b.id} book={b} />
+                ))}
+              </BookGrid>
+            </Section>
+          </div>
+        )}
+
+        <p className="text-xs leading-relaxed text-ink-3">
           {[
             book.publisher,
             book.published && `Published ${book.published}`,
@@ -191,18 +198,6 @@ function BookPage() {
             </>
           )}
         </p>
-
-        {others && (
-          <div className="mt-12">
-            <Section title={others.title}>
-              <BookGrid>
-                {others.books.slice(0, 12).map((b) => (
-                  <BookTile key={b.id} book={b} />
-                ))}
-              </BookGrid>
-            </Section>
-          </div>
-        )}
       </Page>
     </div>
   )
