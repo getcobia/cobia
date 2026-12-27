@@ -124,6 +124,20 @@
     backdrop-filter: blur(32px) saturate(1.8);
   }
 }
+/* Over a comic's pages, which are mostly white whatever the scheme: solid enough to read on. */
+:root[data-style='glass'] {
+  .material.over-pages {
+    background-color: color-mix(in srgb, var(--color-float) 86%, transparent);
+  }
+  .material-bar.over-pages {
+    background-color: color-mix(in srgb, var(--color-canvas) 86%, transparent);
+  }
+}
+:root[data-style='flat'] .over-pages {
+  --edge-top: 0.22;
+  --edge-middle: 0.22;
+  --edge-bottom: 0.22;
+}
 :root[data-style='flat'] .material-bar {
   background-color: var(--color-canvas);
   backdrop-filter: none;

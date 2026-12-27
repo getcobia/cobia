@@ -72,6 +72,9 @@ pub struct Look {
     pub dark: bool,
     /// Transitions, tilt and shimmer become instant or still.
     pub reduce_motion: bool,
+    /// Over a comic's pages, which are mostly white whatever the scheme: glass is solid enough to
+    /// read on.
+    pub over_pages: bool,
 }
 
 impl Default for Look {
@@ -129,6 +132,7 @@ impl Look {
             style,
             dark: luma(canvas) < luma(ink),
             reduce_motion: false,
+            over_pages: false,
         }
     }
 
@@ -274,7 +278,9 @@ impl Look {
     /// `.material`: floating chrome (panels, menus, dialogs, pills). Only Glass is see-through.
     pub fn material(&self) -> Option<Material> {
         (self.style == Style::Glass).then(|| {
-            let tint = if self.dark {
+            let tint = if self.over_pages {
+                self.float.scale_alpha(0.86)
+            } else if self.dark {
                 mix(self.glow, self.canvas, 0.07).scale_alpha(0.46)
             } else {
                 self.canvas.scale_alpha(0.52)
@@ -296,7 +302,7 @@ impl Look {
         (self.style == Style::Glass).then(|| Material {
             blur: 28.0,
             saturate: 1.6,
-            tint: self.canvas.scale_alpha(0.62),
+            tint: self.canvas.scale_alpha(if self.over_pages { 0.86 } else { 0.62 }),
             bezel: 0.0,
             dispersion: 0.0,
             light: 0.0,
@@ -335,7 +341,7 @@ impl Look {
 
     /// A liquid glass thumb's tint at rest, which clears as it lifts.
     pub fn thumb_tint(&self) -> Color {
-        Color { a: if self.dark { 0.14 } else { 0.45 }, ..Color::WHITE }
+        Color { a: if self.dark { 0.14 } else { 0.08 }, ..Color::WHITE }
     }
 
     /// What's under a material that can't blur: the same shape, solid enough to read.

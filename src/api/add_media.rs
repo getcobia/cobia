@@ -6,7 +6,7 @@ use async_graphql::{InputObject, SimpleObject};
 use sqlx::SqlitePool;
 
 use crate::auth::User;
-use crate::automation::media::{AddMediaKind, parse_media_release};
+use crate::automation::media::{AddMediaKind, Offer, parse_media_release};
 use crate::automation::sources::{Release, Sources};
 use crate::config::LibraryKind;
 use crate::error::{ApiError, ApiResult};
@@ -46,6 +46,8 @@ pub struct AddMediaItem {
     pub similarity_score: Option<f64>,
     pub in_library: bool,
     pub downloading: bool,
+    /// Someone asked for it, and it's waiting to be decided.
+    pub requested: bool,
 }
 
 #[derive(SimpleObject)]
@@ -419,6 +421,14 @@ pub async fn browse(
         active_downloads.iter().filter_map(|(h, _)| h.as_ref().map(|s| s.to_ascii_lowercase())).collect();
     let dl_links: HashSet<String> = active_downloads.iter().map(|(_, l)| l.clone()).collect();
 
+    let requested: HashSet<String> = sqlx::query_scalar::<_, String>(
+        "SELECT provider_id FROM requests WHERE provider = 'release' AND state = 'pending'",
+    )
+    .fetch_all(&state.db)
+    .await?
+    .into_iter()
+    .collect();
+
     let (taste_seeds, owned_titles) = load_taste_seeds(&state.db, &allowed_libs).await?;
 
     let mut items: Vec<AddMediaItem> = raw_releases
@@ -436,6 +446,7 @@ pub async fn browse(
                 || dl_links.contains(&r.link);
 
             Some(AddMediaItem {
+                requested: requested.contains(&id),
                 id,
                 kind: parsed.kind,
                 title: parsed.title,
@@ -508,6 +519,38 @@ pub async fn browse(
                     other => other.clone(),
                 };
             }
+        }
+    }
+
+    state.automation.offers.keep(items.iter().map(|it| {
+        let release = Release {
+            title: it.raw_title.clone(),
+            source: it.source.clone(),
+            link: it.link.clone(),
+            info_hash: it.info_hash.clone(),
+            size: it.size,
+            seeders: it.seeders,
+            leechers: it.leechers,
+            published: it.published,
+            page: it.page.clone(),
+            categories: Vec::new(),
+        };
+        let offer = Offer {
+            kind: it.kind,
+            title: it.title.clone(),
+            year: it.year,
+            poster: it.poster.clone(),
+            overview: it.overview.clone(),
+            release,
+        };
+        (it.id.clone(), offer)
+    }));
+
+    // Links can have a source's keys in them, and only those who download need them.
+    if !user.permissions.manage_shows && !user.permissions.downloads {
+        for item in &mut items {
+            item.link.clear();
+            item.page = None;
         }
     }
 
@@ -600,6 +643,7 @@ mod tests {
             similarity_score: None,
             in_library: false,
             downloading: false,
+            requested: false,
         }
     }
 

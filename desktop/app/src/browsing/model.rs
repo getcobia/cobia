@@ -261,6 +261,7 @@ pub struct AddMediaItem {
     pub because: Option<String>,
     pub in_library: bool,
     pub downloading: bool,
+    pub requested: bool,
 }
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Search {
@@ -305,10 +306,62 @@ pub struct Book {
     pub authors: Vec<String>,
     pub series: Option<String>,
     pub series_index: Option<f64>,
+    pub format: String,
+    /// Characters, or pages in a comic.
+    pub length: i64,
     pub year: Option<i64>,
+    pub language: Option<String>,
     pub cover: Option<String>,
     pub reading: Option<Reading>,
     pub added_at: i64,
+}
+impl Book {
+    pub fn is_comic(&self) -> bool {
+        self.format == "CBZ"
+    }
+
+    /// Whoever wrote it: "A & B", or "A and 2 others".
+    pub fn byline(&self) -> String {
+        match self.authors.as_slice() {
+            [first, rest @ ..] if rest.len() > 1 => format!("{first} and {} others", rest.len()),
+            authors => authors.join(" & "),
+        }
+    }
+
+    /// How far into it someone is, if they've started it.
+    pub fn progress(&self) -> Option<String> {
+        let reading = self.reading.as_ref()?;
+        if reading.finished {
+            return Some("Read".into());
+        }
+        (reading.position > 0.0).then(|| format!("{}% read", (reading.progress * 100.0).floor() as i64))
+    }
+
+    /// The language it's in, by its first code: "en" for "en-US" too.
+    pub fn spoken(&self) -> Option<String> {
+        let code = self.language.as_deref()?.split(['-', '_']).next()?.to_lowercase();
+        (!code.is_empty()).then_some(code)
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.reading.as_ref().is_some_and(|r| r.finished)
+    }
+
+    /// Whether it's `other` in another language, or the same one.
+    pub fn is_edition_of(&self, other: &Self) -> bool {
+        let series = |b: &Self| b.series.as_ref().map(|s| s.to_lowercase());
+        self.format == other.format
+            && self.series_index.is_some()
+            && self.series_index == other.series_index
+            && series(self).is_some()
+            && series(self) == series(other)
+    }
+
+    /// Which of its series it is: "Book 3", or "#3" for a comic, which may be a volume, an issue
+    /// or a chapter.
+    pub fn volume(&self) -> Option<String> {
+        self.series_index.map(|n| if self.is_comic() { format!("#{n}") } else { format!("Book {n}") })
+    }
 }
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -386,6 +439,22 @@ pub struct Request {
     pub created_at: i64,
     pub have: Option<i64>,
     pub aired: Option<i64>,
+    pub kind: String,
+    pub release: Option<RequestedRelease>,
+    pub download: Option<RequestedDownload>,
+    pub book: Option<Id>,
+}
+/// What was asked for, when it's a release from the sources.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct RequestedRelease {
+    pub title: String,
+    pub source: String,
+    pub size: Option<i64>,
+}
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct RequestedDownload {
+    pub state: String,
+    pub progress: f64,
 }
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Person {

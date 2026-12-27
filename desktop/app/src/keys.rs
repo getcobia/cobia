@@ -158,6 +158,17 @@ pub const SHEET: &[(&str, &[(&str, &str)])] = &[
             ("0–9", "Jump to 0–90%"),
         ],
     ),
+    (
+        "Reading",
+        &[
+            ("F", "Focus, or full screen in comics"),
+            ("+  -", "Larger or smaller text, or zoom in comics"),
+            ("←  →", "Turn the page of a comic"),
+            ("Space", "Further down, then the next page"),
+            ("Home  End", "First or last page"),
+            ("P", "All the pages of a comic"),
+        ],
+    ),
 ];
 
 #[cfg(test)]

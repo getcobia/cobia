@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use std::collections::HashSet;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -39,6 +40,7 @@ async fn fail(state: &AppState, id: i64, why: &str) -> anyhow::Result<()> {
         .await?;
 
     state.events.send(Event::DownloadsChanged);
+    state.events.send(Event::RequestsChanged);
     Ok(())
 }
 
@@ -154,7 +156,8 @@ async fn run(state: &Arc<AppState>, id: i64) -> anyhow::Result<()> {
     let save_path = Path::new(&save_path);
     let direct_title = media_title.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or(&name);
 
-    // Book archives (.zip containing epub/fb2/txt) are extracted directly into the library folder.
+    // Book archives (.zip containing epub/fb2/txt/cbz) are extracted directly into the library
+    // folder.
     if series_id.is_none() && movie_id.is_none() && direct_kind == Some(AddMediaKind::Book) {
         let root = match library.resolved_path(state.config.config_dir()) {
             Ok(r) => r,
@@ -166,7 +169,13 @@ async fn run(state: &Arc<AppState>, id: i64) -> anyhow::Result<()> {
                 Ok(f) => f,
                 Err(e) => return fail(state, id, &format!("{e:#}")).await,
             };
-            match extract_book_archives(save_path, &files, &folder) {
+            let save = save_path.to_path_buf();
+            let entries = files.clone();
+            let extracted = tokio::task::spawn_blocking(move || extract_book_archives(&save, &entries, &folder))
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|r| r);
+            match extracted {
                 Ok(extracted) if extracted > 0 => {
                     sqlx::query(
                         "UPDATE downloads SET import_state = 'done', import_mode = 'copy', imported_at = ?, import_error = NULL WHERE id = ?",
@@ -177,15 +186,17 @@ async fn run(state: &Arc<AppState>, id: i64) -> anyhow::Result<()> {
                     .await?;
                     state.scanner.request(library_name);
                     state.events.send(Event::DownloadsChanged);
+                    state.events.send(Event::RequestsChanged);
                     announce_direct_ready(state, library_name, direct_title, media_poster.as_deref()).await;
                     return Ok(());
                 },
-                Ok(_) => return fail(state, id, "it has no supported book files (.epub, .fb2, .txt)").await,
+                Ok(_) => return fail(state, id, "it has no supported book files (.epub, .fb2, .txt, .cbz)").await,
                 Err(e) => return fail(state, id, &format!("{e:#}")).await,
             }
         }
     }
 
+    let mut unreadable = Vec::new();
     let planned = if let Some(movie) = &movie {
         library
             .resolved_path(state.config.config_dir())
@@ -200,11 +211,31 @@ async fn run(state: &Arc<AppState>, id: i64) -> anyhow::Result<()> {
             crate::config::LibraryKind::Music => AddMediaKind::Music,
             crate::config::LibraryKind::Video => AddMediaKind::Movie,
         });
-        library.resolved_path(state.config.config_dir()).and_then(|root| match kind {
-            AddMediaKind::Book => book_plan(&root, direct_title, save_path, &files),
-            AddMediaKind::Music => music_plan(&root, direct_title, save_path, &files),
-            AddMediaKind::Show | AddMediaKind::Movie => direct_video_plan(&root, direct_title, save_path, &files),
-        })
+        match library.resolved_path(state.config.config_dir()) {
+            Ok(root) => match kind {
+                AddMediaKind::Book => {
+                    let title = direct_title.to_string();
+                    let save = save_path.to_path_buf();
+                    let entries = files.clone();
+                    match tokio::task::spawn_blocking(move || {
+                        let mut unreadable = Vec::new();
+                        let plan = book_plan(&root, &title, &save, &entries, &mut unreadable);
+                        (plan, unreadable)
+                    })
+                    .await
+                    {
+                        Ok((plan, bad)) => {
+                            unreadable = bad;
+                            plan
+                        },
+                        Err(e) => Err(e.into()),
+                    }
+                },
+                AddMediaKind::Music => music_plan(&root, direct_title, save_path, &files),
+                AddMediaKind::Show | AddMediaKind::Movie => direct_video_plan(&root, direct_title, save_path, &files),
+            },
+            Err(e) => Err(e),
+        }
     };
     let plan = match planned {
         Ok(p) => p,
@@ -233,7 +264,8 @@ async fn run(state: &Arc<AppState>, id: i64) -> anyhow::Result<()> {
     let batch = Batch::new(&state.db, format!("import-{id}"), format!("Imported {name}"));
     let placed = place_files(&state.db, &batch, &plan, &how).await?;
     let imported = placed.completed;
-    let problems = placed.problems;
+    let mut problems = unreadable;
+    problems.extend(placed.problems);
     let used = placed.used;
     if imported == 0 {
         return fail(state, id, &problems.join("; ")).await;
@@ -341,6 +373,7 @@ async fn run(state: &Arc<AppState>, id: i64) -> anyhow::Result<()> {
         return Ok(());
     }
     if show.is_none() {
+        state.events.send(Event::RequestsChanged);
         if placed.new_video {
             announce_direct_ready(state, library_name, direct_title, media_poster.as_deref()).await;
         }
@@ -639,7 +672,7 @@ async fn announce_direct_ready(state: &AppState, library_name: &str, title: &str
     .await;
 }
 
-fn target_folder(root: &Path, title: &str) -> anyhow::Result<PathBuf> {
+pub(crate) fn target_folder(root: &Path, title: &str) -> anyhow::Result<PathBuf> {
     let name = naming::sanitize(title);
     let name = name.trim_start_matches(|c: char| c == '.' || c.is_whitespace()).trim_end();
     if name.is_empty() {
@@ -664,36 +697,69 @@ fn book_plan(
     title: &str,
     save_path: &Path,
     files: &[libtorrent_sys::FileEntry],
+    unreadable: &mut Vec<String>,
 ) -> anyhow::Result<Vec<Planned>> {
     let folder = target_folder(root, title)?;
     let mut out = Vec::new();
     for f in files {
         let rel = Path::new(&f.path);
-        if BookFormat::of(rel).is_none() {
+        let Some(format) = BookFormat::of(rel) else { continue };
+        let Some(name) = safe_file_name(rel) else { continue };
+        let from = save_path.join(rel);
+        if format == BookFormat::Comic
+            && let Err(e) = crate::books::comic::open(&from, false)
+        {
+            unreadable.push(format!("{name}: {e:#}"));
             continue;
         }
-        let Some(name) = safe_file_name(rel) else { continue };
-        out.push(Planned {
-            from: save_path.join(rel),
-            to: folder.join(name),
-            episodes: Vec::new(),
-            extras: Vec::new(),
-        });
+        out.push(Planned { from, to: folder.join(name), episodes: Vec::new(), extras: Vec::new() });
     }
     if out.is_empty() {
-        bail!("it has no supported book files (.epub, .fb2, .txt)");
+        if !unreadable.is_empty() {
+            bail!("{}", unreadable.join("; "));
+        }
+        bail!("it has no supported book files (.epub, .fb2, .txt, .cbz)");
     }
     Ok(out)
 }
 
+fn unique_dest(folder: &Path, name: &str) -> PathBuf {
+    let first = folder.join(name);
+    if !first.exists() {
+        return first;
+    }
+
+    let lower = name.to_ascii_lowercase();
+    let (stem, ext) = if lower.ends_with(".fb2.zip") {
+        (&name[..name.len() - 8], ".fb2.zip".to_string())
+    } else {
+        let path = Path::new(name);
+        match (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|e| e.to_str())) {
+            (Some(s), Some(e)) => (s, format!(".{e}")),
+            _ => (name, String::new()),
+        }
+    };
+
+    for n in 2.. {
+        let candidate = folder.join(format!("{stem} ({n}){ext}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+
+    unreachable!()
+}
+
+/// Takes the books out of the archives in a download. One with only a comic's pages in it is a
+/// comic already, under another name.
 fn extract_book_archives(
     save_path: &Path,
     files: &[libtorrent_sys::FileEntry],
     folder: &Path,
 ) -> anyhow::Result<usize> {
     const MAX_BOOK_ENTRY: u64 = 256 * 1024 * 1024;
+    const MAX_COMIC_ENTRY: u64 = 4 * 1024 * 1024 * 1024;
     let mut extracted = 0usize;
-    std::fs::create_dir_all(folder)?;
 
     for f in files {
         let rel = Path::new(&f.path);
@@ -704,24 +770,55 @@ fn extract_book_archives(
         let full = save_path.join(rel);
         let Ok(file) = std::fs::File::open(&full) else { continue };
         let Ok(mut archive) = zip::ZipArchive::new(file) else { continue };
+        let before = extracted;
 
         for i in 0..archive.len() {
-            let Ok(mut entry) = archive.by_index(i) else { continue };
-            if entry.is_dir() || entry.size() > MAX_BOOK_ENTRY {
-                continue;
-            }
+            let Ok(entry) = archive.by_index(i) else { continue };
             let Some(enclosed) = entry.enclosed_name() else { continue };
-            if BookFormat::of(&enclosed).is_none() {
+            let max = match BookFormat::of(&enclosed) {
+                Some(BookFormat::Comic) => MAX_COMIC_ENTRY,
+                Some(_) => MAX_BOOK_ENTRY,
+                None => continue,
+            };
+            if entry.is_dir() {
                 continue;
             }
             let Some(name) = safe_file_name(&enclosed) else { continue };
-            let dest = folder.join(&name);
+            if entry.size() > max {
+                bail!("{name} unpacks to more than {} MB", max >> 20);
+            }
+            let dest = unique_dest(folder, &name);
             if !dest.starts_with(folder) {
                 continue;
             }
+            std::fs::create_dir_all(folder)?;
             let mut out = std::fs::File::create(&dest)?;
-            std::io::copy(&mut entry, &mut out)?;
+            let written = match std::io::copy(&mut entry.take(max + 1), &mut out) {
+                Ok(n) => n,
+                Err(e) => {
+                    drop(out);
+                    let _ = std::fs::remove_file(&dest);
+                    return Err(e.into());
+                },
+            };
+            if written > max {
+                drop(out);
+                let _ = std::fs::remove_file(&dest);
+                bail!("{name} unpacks to more than {} MB", max >> 20);
+            }
             extracted += 1;
+        }
+
+        if extracted == before
+            && let Some(name) = safe_file_name(&rel.with_extension("cbz"))
+            && crate::books::comic::open(&full, false).is_ok()
+        {
+            let dest = unique_dest(folder, &name);
+            if dest.starts_with(folder) {
+                std::fs::create_dir_all(folder)?;
+                std::fs::copy(&full, dest)?;
+                extracted += 1;
+            }
         }
     }
 
@@ -968,16 +1065,56 @@ mod tests {
         assert_eq!(file_episodes(&matcher, "unknown.mkv", 2, &[(4, 18)]), None);
     }
 
+    /// A download with a comic, one that's a RAR archive, and zips of a comic, of its pages and of
+    /// something else.
+    fn comics() -> PathBuf {
+        use crate::books::comic::tests::{cbz, picture};
+        let dir = std::env::temp_dir().join(format!("cobia-import-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("Pack")).unwrap();
+        let comic = cbz(&[("1.png", picture(2, 3, image::ImageFormat::Png))]);
+        std::fs::write(dir.join("Pack/Vol 03.CBZ"), &comic).unwrap();
+        std::fs::write(dir.join("Pack/Vol 04.cbr"), b"Rar!\x1a\x07\x01\0").unwrap();
+        std::fs::write(dir.join("Pack/Volumes.zip"), cbz(&[("in/Vol 05.cbz", comic.clone())])).unwrap();
+        std::fs::write(dir.join("Pack/Ch 6.zip"), &comic).unwrap();
+        std::fs::write(dir.join("Pack/fonts.zip"), cbz(&[("a.ttf", vec![1])])).unwrap();
+        dir
+    }
+
+    #[test]
+    fn archives_of_books_or_of_a_comics_pages_are_imported() {
+        let download = comics();
+        let file = |path: &str| libtorrent_sys::FileEntry { path: path.into(), size: 12, done: 12 };
+        let folder = download.join("library/Title");
+        assert_eq!(extract_book_archives(&download, &[file("Pack/fonts.zip")], &folder).unwrap(), 0);
+        assert!(!folder.exists());
+        let files = [file("Pack/Volumes.zip"), file("Pack/Ch 6.zip")];
+        assert_eq!(extract_book_archives(&download, &files, &folder).unwrap(), 2);
+        assert!(folder.join("Vol 05.cbz").is_file() && folder.join("Ch 6.cbz").is_file());
+        std::fs::remove_dir_all(download).unwrap();
+    }
+
     #[test]
     fn book_import_collects_supported_ebooks_into_title_folder() {
         let root = Path::new("/test/books");
-        let download = Path::new("/test/downloads");
+        let download = comics();
         let file = |path: &str| libtorrent_sys::FileEntry { path: path.into(), size: 12, done: 12 };
-        let files = vec![file("Pack/Vol 01.epub"), file("Pack/Vol 02.fb2"), file("Pack/readme.nfo")];
-        let plan = book_plan(root, "Bookworm Part 1", download, &files).unwrap();
-        assert_eq!(plan.len(), 2);
+        let files = [
+            file("Pack/Vol 01.epub"),
+            file("Pack/Vol 02.fb2"),
+            file("Pack/Vol 03.CBZ"),
+            file("Pack/Vol 04.cbr"),
+            file("Pack/readme.nfo"),
+        ];
+        let mut unreadable = Vec::new();
+        let plan = book_plan(root, "Bookworm Part 1", &download, &files, &mut unreadable).unwrap();
+        assert!(matches!(unreadable.as_slice(), [why] if why.starts_with("Vol 04.cbr") && why.contains("RAR")));
+        let only = book_plan(root, "Bookworm Part 1", &download, &files[3..], &mut Vec::new());
+        assert!(only.unwrap_err().to_string().contains("RAR"));
+        std::fs::remove_dir_all(download).unwrap();
+        assert_eq!(plan.len(), 3);
         assert_eq!(plan[0].to, root.join("Bookworm Part 1/Vol 01.epub"));
         assert_eq!(plan[1].to, root.join("Bookworm Part 1/Vol 02.fb2"));
+        assert_eq!(plan[2].to, root.join("Bookworm Part 1/Vol 03.CBZ"));
     }
 
     #[test]

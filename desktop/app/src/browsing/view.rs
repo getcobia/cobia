@@ -15,6 +15,7 @@ use crate::ui::squircle::squircle;
 use crate::ui::text::{self as ty, MEDIUM, SEMIBOLD, text, truncate};
 use crate::ui::{Look, effects, layout, media};
 
+mod book;
 mod calendar;
 mod discover;
 mod downloads;
@@ -24,6 +25,7 @@ mod overlays;
 mod requests;
 mod title;
 mod wanted;
+use book::book;
 use calendar::calendar;
 use discover::{discover, discover_card};
 use downloads::downloads;
@@ -233,7 +235,7 @@ fn poster<'a>(b: &'a Browsing, c: &'a Card, caption: Option<String>, look: &Look
     });
     let poster = media::poster(
         media::Poster {
-            name: &c.name,
+            name: c.name.as_str().into(),
             picture: c.poster.as_deref().and_then(|p| b.images.get(p)),
             arrived: c.poster.as_deref().and_then(|p| b.images.picture(p)).and_then(|p| match p {
                 crate::images::Picture::Ready(_, at) => *at,
@@ -241,6 +243,7 @@ fn poster<'a>(b: &'a Browsing, c: &'a Card, caption: Option<String>, look: &Look
             }),
             caption,
             progress: c.progress.filter(|_| !done).map(|p| p as f32),
+            behind: Vec::new(),
             corner: if c.fresh_count > 0 && !done {
                 Some((
                     if c.kind == "SHOW" && c.fresh_count > 1 { format!("{} new", c.fresh_count) } else { "New".into() },
@@ -300,6 +303,7 @@ pub fn view<'a>(app: &'a App, route: &'a Route, look: &Look) -> Option<View<'a>>
         Route::Library(name) => library(b, route, name, look),
         Route::Series { library: name, series } => books(b, name, Some(series), look),
         Route::Title(id) => title(b, &app.downloads, *id as i64, look),
+        Route::Book(id) => book(app, *id as i64, look),
         Route::Discover => discover(b, look),
         Route::Calendar => calendar(b, look),
         Route::Requests => requests(b, look),
@@ -326,6 +330,7 @@ pub fn view<'a>(app: &'a App, route: &'a Route, look: &Look) -> Option<View<'a>>
     let loaded = match route {
         Route::Home => b.data(&Key::Home).is_some(),
         Route::Title(id) => b.data(&Key::Title(*id as i64)).is_some(),
+        Route::Book(id) => app.books.about(*id as i64).is_some(),
         Route::Library(name) | Route::Series { library: name, .. } => {
             b.data(&Key::Library(name.clone())).or_else(|| b.data(&Key::Books(name.clone()))).is_some()
         },
@@ -338,6 +343,13 @@ pub fn view<'a>(app: &'a App, route: &'a Route, look: &Look) -> Option<View<'a>>
     };
     let page = if loaded { effects::enter(page, effects::Entrance::arrive(0), look) } else { page };
 
+    if let Route::Book(id) = route
+        && let Some(tint) = app.books.about(*id as i64).and_then(|b| b.cover_tint.as_deref())
+        && let Some(color) = media::parse_tint(tint)
+    {
+        let glow = effects::Ambient { color: color.scale_alpha(0.24), ..effects::Ambient::title(color) };
+        return Some(layout::behind(page, effects::ambient(glow), 640.0, crate::shell::clearance(app)));
+    }
     if let Route::Title(id) = route
         && let Some(t) = b.data(&Key::Title(*id as i64)).and_then(|d| d.title.as_ref())
         && let Some(path) = &t.card.backdrop
@@ -370,11 +382,8 @@ pub fn view<'a>(app: &'a App, route: &'a Route, look: &Look) -> Option<View<'a>>
         {
             layers.push(effects::ambient(effects::Ambient::title(color)));
         }
-        let mut stack = iced_widget::Stack::with_children([page]);
-        for layer in layers.into_iter().rev() {
-            stack = stack.push_under(layer);
-        }
-        Some(stack.width(Fill).boxed())
+        let layers = iced_widget::Stack::with_children(layers).width(Fill).height(Fill).boxed();
+        Some(layout::behind(page, layers, 544.0, crate::shell::clearance(app)))
     } else {
         Some(page)
     }

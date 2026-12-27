@@ -4,7 +4,7 @@
 // opens on the same sentence.
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronLeft, Focus, List, Minus, Plus, Type } from 'lucide-react'
+import { ChevronLeft, Focus, Minus, Plus, Type } from 'lucide-react'
 import { type ReactNode, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   type Block,
@@ -26,6 +26,7 @@ import { Dialog, IconButton, Panel, Popover, Segmented, Spinner } from '../compo
 import { request } from '../lib/api'
 import { useClipsOn } from '../lib/hooks'
 import { type BookDetail, SaveReading, contentQuery, patchReading } from './api'
+import { Contents } from './Contents'
 import { Find } from './Find'
 import { setFocus, useFocus } from './focus'
 import { type Mark, QuoteCard, QuoteList, SelectionBar, marksByBlock, useQuotes, useSelectionIn } from './quotes'
@@ -299,45 +300,6 @@ function heightsOf(doc: BookDocument, style: TypographyStyle, width: number) {
 
 type Heights = ReturnType<typeof heightsOf>
 
-function Contents({ doc, position, onJump }: { doc: BookDocument; position: number; onJump: (block: number) => void }) {
-  const here = chapterAt(doc.chapters, position)
-  return (
-    <Popover
-      align="end"
-      trigger={({ toggle }) => (
-        <IconButton label="Contents" onClick={toggle} disabled={doc.chapters.length === 0}>
-          <List className="size-4.5" />
-        </IconButton>
-      )}
-    >
-      {(close) => (
-        <Panel className="max-h-[70vh] w-80 overflow-y-auto p-1.5">
-          {doc.chapters.map((c, i) => (
-            <button
-              key={i}
-              ref={(el) => {
-                // Scrolls the list alone: scrollIntoView would scroll the book behind it too.
-                const list = el?.parentElement
-                if (!el || !list || c !== here) return
-                list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - el.offsetHeight) / 2
-              }}
-              onClick={() => {
-                close()
-                onJump(c.block)
-              }}
-              className={`flex w-full items-baseline gap-3 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors hover:bg-hover ${c === here ? 'bg-press text-ink' : 'text-ink-2'}`}
-              style={{ paddingLeft: `${0.625 + c.depth * 0.9}rem` }}
-            >
-              <span className="min-w-0 flex-1 truncate">{c.title}</span>
-              <span className="shrink-0 text-2xs text-ink-3 tabular">{percent(c.at, doc.length)}%</span>
-            </button>
-          ))}
-        </Panel>
-      )}
-    </Popover>
-  )
-}
-
 function options<T extends string>(choices: Record<T, unknown>) {
   return (Object.keys(choices) as T[]).map((value) => ({ value, label: value }))
 }
@@ -346,6 +308,7 @@ function Typography({ text }: { text: ReturnType<typeof useTypography> }) {
   return (
     <Popover
       align="end"
+      portal
       trigger={({ toggle }) => (
         <IconButton label="Typography" onClick={toggle}>
           <Type className="size-4.5" />
@@ -703,7 +666,7 @@ export function Reader({ book, quote }: { book: BookDetail; quote?: number }) {
             </div>
             <span className="px-2 text-xs text-ink-3 tabular">{pct}%</span>
             {doc && clipsOn && <QuoteList doc={doc} marks={marks} onJump={goTo} />}
-            {doc && <Contents doc={doc} position={position} onJump={jump} />}
+            {doc && <Contents chapters={doc.chapters} position={position} note={(c) => `${percent(c.at, doc.length)}%`} onJump={jump} />}
             <Typography text={text} />
             {doc && <Find doc={doc} onJump={goTo} />}
             <IconButton label="Focus (F)" onClick={() => setFocus(true)}>

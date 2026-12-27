@@ -13,8 +13,8 @@ async fn approving_a_show_records_the_destination_library() {
     .await;
     let db = &fixture.state.db;
     let request_id: i64 = sqlx::query_scalar(
-        "INSERT INTO requests (user_id, provider, provider_id, title, library, created_at)
-         VALUES (2, 'tmdb', '42', 'Show', 'Original', 1) RETURNING id",
+        "INSERT INTO requests (id, user_id, provider, provider_id, title, library, created_at)
+         VALUES (7, 2, 'tmdb', '42', 'Show', 'Original', 1) RETURNING id",
     )
     .fetch_one(db)
     .await

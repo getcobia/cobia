@@ -28,7 +28,7 @@ fn read_all(files: Vec<FoundFile>) -> Vec<(FoundFile, anyhow::Result<Book>)> {
                     chunk
                         .into_iter()
                         .map(|f| {
-                            let book = Book::read(&f.path);
+                            let book = Book::survey(&f.path);
                             (f, book)
                         })
                         .collect::<Vec<_>>()
@@ -99,7 +99,7 @@ pub(super) async fn scan_files(
         let book = match book {
             Ok(b) if b.document.length > 0 => b,
             Ok(_) => {
-                skipped.push((f.path.clone(), "there's no text in it".to_string()));
+                skipped.push((f.path.clone(), "there's nothing to read in it".to_string()));
                 continue;
             },
             Err(e) => {

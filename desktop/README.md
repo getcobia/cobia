@@ -58,6 +58,17 @@ Browsing scenes include `home`, `library`, `title`, `discover`, `calendar`, `req
 reproducible. `--style flat|glass`, `--custom`, `--reduce-motion` and `--scroll` also apply.
 The fixtures are local; they do not connect to a server or perform the actions shown.
 
+## Comics
+
+Comics and manga (CBZ) open in a reader of their own (`app/src/books/comic/`), which has the whole
+window: a page at a time, two facing pages or a long strip, in either direction. `model.rs` lays
+pages out as `packages/shared/src/comics.ts` does for the other apps, `stage.rs` draws and turns
+them, and `load.rs` scales each to the size it's shown, asking the server for a JPEG of what the app
+can't decode (AVIF). Positions count pages. How each series is read is kept in `comics.json` in the
+app's configuration directory.
+
+The snapshot renderer has it as the scenes `comic`, `comic-settings`, `comic-pages` and `comic-end`.
+
 ## Rendering and dependencies
 
 iced is pinned to master commit `cd04b74ca7073766f654535d6e72c452ef749d07` (2026-10-21).

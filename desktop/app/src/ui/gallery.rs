@@ -614,11 +614,12 @@ impl Gallery {
             let l = &look;
             poster(
                 Poster {
-                    name: ["Frieren", "Dandadan", "Mushishi", "Odd Taxi", "Ping Pong", "Bocchi"][i],
+                    name: ["Frieren", "Dandadan", "Mushishi", "Odd Taxi", "Ping Pong", "Bocchi"][i].into(),
                     picture: Some(&self.artwork[i]),
                     arrived: None,
                     caption: format!("{} episodes", 12 + i * 2),
                     progress: (i == 0).then_some(0.42),
+                    behind: Vec::new(),
                     corner: (i == 1).then(|| ("2 new".into(), true)),
                 },
                 Message::Noop,

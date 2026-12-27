@@ -32,6 +32,8 @@ pub struct Block {
     pub c: bool,
     pub src: Option<String>,
     pub alt: Option<String>,
+    pub w: Option<u32>,
+    pub h: Option<u32>,
 }
 impl Block {
     pub fn text(&self) -> String {
@@ -51,6 +53,8 @@ pub struct Document {
     pub length: usize,
     pub chapters: Vec<Chapter>,
     pub blocks: Vec<Block>,
+    #[serde(default)]
+    pub strip: bool,
     #[serde(default)]
     pub supplements: Vec<Vec<Block>>,
 }

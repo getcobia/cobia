@@ -211,10 +211,7 @@ pub(super) fn home<'a>(b: &'a Browsing, look: &Look) -> View<'a> {
                 shelf(
                     b,
                     "home/reading",
-                    d.reading_now
-                        .iter()
-                        .map(|book| container(book_tile(b, book, None, None, None, look)).width(136).boxed())
-                        .collect(),
+                    d.reading_now.iter().map(|book| container(book_tile(b, book, look)).width(136).boxed()).collect(),
                     look,
                 ),
                 look,
@@ -227,10 +224,7 @@ pub(super) fn home<'a>(b: &'a Browsing, look: &Look) -> View<'a> {
                     shelf(
                         b,
                         format!("home/books/{}", s.library),
-                        s.books
-                            .iter()
-                            .map(|book| container(book_tile(b, book, None, None, None, look)).width(136).boxed())
-                            .collect(),
+                        s.books.iter().map(|book| container(book_tile(b, book, look)).width(136).boxed()).collect(),
                         look,
                     ),
                     look,

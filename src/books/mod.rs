@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 pub mod catalog;
+pub mod comic;
 pub mod document;
 pub mod epub;
 pub mod fb2;
@@ -26,6 +27,7 @@ pub enum Format {
     Epub,
     Fb2,
     Txt,
+    Comic,
 }
 
 impl Format {
@@ -38,6 +40,9 @@ impl Format {
             Some(Self::Fb2)
         } else if name.ends_with(".txt") {
             Some(Self::Txt)
+        } else if name.ends_with(".cbz") || name.ends_with(".cbr") {
+            // Plenty of .cbr files are zips; the scan says which aren't.
+            Some(Self::Comic)
         } else {
             None
         }
@@ -48,6 +53,7 @@ impl Format {
             Self::Epub => "epub",
             Self::Fb2 => "fb2",
             Self::Txt => "txt",
+            Self::Comic => "cbz",
         }
     }
 }
@@ -108,6 +114,15 @@ pub struct Book {
 
 impl Book {
     pub fn read(path: &Path) -> anyhow::Result<Self> {
+        Self::open(path, true)
+    }
+
+    /// A book for the library, without what only its reader needs.
+    pub fn survey(path: &Path) -> anyhow::Result<Self> {
+        Self::open(path, false)
+    }
+
+    fn open(path: &Path, whole: bool) -> anyhow::Result<Self> {
         let format = Format::of(path).ok_or_else(|| anyhow::anyhow!("not a book"))?;
 
         let mut book = match format {
@@ -123,6 +138,16 @@ impl Book {
             Format::Txt => {
                 let (meta, document) = txt::open(path)?;
                 Self { format, meta, document, pictures: HashMap::new(), json: OnceLock::new() }
+            },
+            Format::Comic => {
+                let comic = comic::open(path, whole)?;
+                Self {
+                    format,
+                    meta: comic.meta,
+                    document: comic.document,
+                    pictures: HashMap::new(),
+                    json: OnceLock::new(),
+                }
             },
         };
 
@@ -145,6 +170,7 @@ impl Book {
             Format::Epub => epub::Epub::open(path).ok()?.resource(name)?,
             Format::Fb2 => self.pictures.get(name)?.1.clone(),
             Format::Txt => return None,
+            Format::Comic => comic::page(path, name)?,
         };
 
         Some((resource_type(name, &data), data))
@@ -181,6 +207,10 @@ pub fn cover(path: &Path) -> Option<(String, Vec<u8>)> {
             fb2.pictures.remove(&fb2.meta.cover?)
         },
         Format::Txt => None,
+        Format::Comic => {
+            let (name, data) = comic::cover(path)?;
+            Some((served_type(Path::new(&name), &data), data))
+        },
     }
 }
 

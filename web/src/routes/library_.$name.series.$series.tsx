@@ -4,7 +4,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { BookOpen } from 'lucide-react'
 import { type CSSProperties, useMemo } from 'react'
-import { currentOf, inOrder, percent, sameSeries } from '@cobia/shared/books'
+import { currentOf, inOrder, manyLanguages, percent, sameSeries } from '@cobia/shared/books'
+import { language } from '@cobia/shared/format'
 import { BooksQuery, bookQuery, byline, contentQuery, volume } from '../books/api'
 import { BookCover, BookGrid, BookTile, progress } from '../books/components'
 import { Empty, Page, Section } from '../components/Page'
@@ -40,7 +41,8 @@ function SeriesPage() {
   const started = !!r && !r.finished && r.position > 0
   const read = books.filter((b) => b.reading?.finished).length
   const authors = [...new Set(books.flatMap((b) => b.authors))]
-  const which = volume(current.seriesIndex)
+  const many = manyLanguages(books)
+  const which = volume(current.seriesIndex, current.format)
   // The text is most of the wait to start reading: fetched when someone's about to.
   const prefetch = async () => {
     try {
@@ -84,7 +86,7 @@ function SeriesPage() {
         <Section title="Books">
           <BookGrid>
             {books.map((b) => (
-              <BookTile key={b.id} book={b} name={volume(b.seriesIndex) ?? b.title} label={progress(b) ?? 'Not started'} />
+              <BookTile key={b.id} book={b} name={[volume(b.seriesIndex, b.format) ?? b.title, many && language(b.language)].filter(Boolean).join(' · ')} label={progress(b) ?? 'Not started'} />
             ))}
           </BookGrid>
         </Section>

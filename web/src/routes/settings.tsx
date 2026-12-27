@@ -438,7 +438,7 @@ function LibraryDialog({ library, onClose, onSaved }: { library: ConfigLibrary |
     path,
     kind,
     metadataProvider: video ? provider || null : null,
-    managed: video ? managed : false,
+    managed,
     profile: video ? profile || null : null,
     downloadPath: downloadPath.trim() || null,
   }
@@ -486,30 +486,32 @@ function LibraryDialog({ library, onClose, onSaved }: { library: ConfigLibrary |
           <p className="text-xs leading-relaxed text-ink-3">Albums and artists come from the files' tags, however the folders are laid out.</p>
         ) : !video ? (
           <p className="text-xs leading-relaxed text-ink-3">
-            EPUB, FB2 and plain text books, in any folders. What a book doesn't say about itself is looked up on Apple Books and Open Library.
+            EPUB, FB2 and plain text books, and comics and manga as CBZ, in any folders. What a book doesn't say about itself is looked up on Apple Books and Open Library.
           </p>
         ) : (
           <Field label="Metadata provider">
             <Select value={provider} options={providers} onChange={setProvider} />
           </Field>
         )}
-        {settings?.downloads && video && (
+        {settings?.downloads && (
           <>
             <Row label="Managed" hint="Off = read-only">
               <Toggle label="Managed" checked={managed} onChange={setManaged} />
             </Row>
             {managed && (
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Quality profile">
-                  <Select
-                    value={profile}
-                    options={[
-                      { value: '', label: settings.profiles[0]?.name ? `First profile (${settings.profiles[0].name})` : 'Built-in' },
-                      ...settings.profiles.map((p) => ({ value: p.name, label: p.name })),
-                    ]}
-                    onChange={setProfile}
-                  />
-                </Field>
+                {video && (
+                  <Field label="Quality profile">
+                    <Select
+                      value={profile}
+                      options={[
+                        { value: '', label: settings.profiles[0]?.name ? `First profile (${settings.profiles[0].name})` : 'Built-in' },
+                        ...settings.profiles.map((p) => ({ value: p.name, label: p.name })),
+                      ]}
+                      onChange={setProfile}
+                    />
+                  </Field>
+                )}
                 <Field label="Download folder">
                   <Input value={downloadPath} onChange={(e) => setDownloadPath(e.target.value)} placeholder="Global download folder" />
                 </Field>

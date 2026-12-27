@@ -62,6 +62,8 @@ export type AddMediaItem = {
   poster?: Maybe<Scalars['String']['output']>;
   published?: Maybe<Scalars['Int']['output']>;
   rawTitle: Scalars['String']['output'];
+  /** Someone asked for it, and it's waiting to be decided. */
+  requested: Scalars['Boolean']['output'];
   seeders?: Maybe<Scalars['Int']['output']>;
   similarityScore?: Maybe<Scalars['Float']['output']>;
   size?: Maybe<Scalars['Int']['output']>;
@@ -232,14 +234,17 @@ export type Book = {
   fetched: Scalars['Boolean']['output'];
   /** The file as it is. */
   file: Scalars['String']['output'];
-  /** Where the pictures in `content` are, each at this followed by its `src`. */
+  /**
+   * Where the pictures in `content` are, each at this followed by its `src`. A comic's pages can
+   * be asked for smaller, `?size=` pixels wide.
+   */
   files: Scalars['String']['output'];
   format: BookFormat;
   genres: Array<Scalars['String']['output']>;
   id: Scalars['Int']['output'];
   isbn?: Maybe<Scalars['String']['output']>;
   language?: Maybe<Scalars['String']['output']>;
-  /** Characters of text, which reading positions count in. */
+  /** Characters of text (or pages, in a comic), which reading positions count in. */
   length: Scalars['Int']['output'];
   library: Scalars['String']['output'];
   /** Pages in print, when that was found online. */
@@ -266,6 +271,8 @@ export type Book = {
 };
 
 export type BookFormat =
+  /** Comics and manga, whose positions count pages. */
+  | 'CBZ'
   | 'EPUB'
   | 'FB2'
   | 'TXT';
@@ -1322,6 +1329,8 @@ export type Mutation = {
   removeSource: Settings;
   renderClip: Clip;
   replaceConfig: Settings;
+  /** Asks for something Add media offered, to be downloaded once it's approved. */
+  requestMedia: Request;
   /**
    * Emails a reset link to the account `who` (a username or an email address) names. Says the
    * same whether or not there's such an account, and sends in the background so the wait
@@ -1351,7 +1360,8 @@ export type Mutation = {
    */
   saveProgress: Video;
   /**
-   * Where someone is in a book, in characters of its `length`; reaching the end finishes it.
+   * Where someone is in a book, in characters (or pages) of its `length`; reaching the end
+   * finishes it.
    * `at` is the observation time in Unix milliseconds, defaulting to server time.
    */
   saveReading: Book;
@@ -1775,6 +1785,11 @@ export type MutationReplaceConfigArgs = {
 };
 
 
+export type MutationRequestMediaArgs = {
+  input: NewMediaRequest;
+};
+
+
 export type MutationRequestPasswordResetArgs = {
   who: Scalars['String']['input'];
 };
@@ -2090,6 +2105,13 @@ export type NewListenRoom = {
   position?: Scalars['Float']['input'];
   public?: Scalars['Boolean']['input'];
   tracks: Array<Scalars['Int']['input']>;
+};
+
+export type NewMediaRequest = {
+  /** The `id` of what Add media offered. */
+  id: Scalars['String']['input'];
+  library: Scalars['String']['input'];
+  note?: InputMaybe<Scalars['String']['input']>;
 };
 
 export type NewQuote = {
@@ -2804,7 +2826,7 @@ export type QuoteRange = {
 
 export type ReadingState = {
   finished: Scalars['Boolean']['output'];
-  /** Characters in, of the book's `length`. */
+  /** Characters in (or pages, in a comic), of the book's `length`. */
   position: Scalars['Int']['output'];
   /** From 0 to 1. */
   progress: Scalars['Float']['output'];
@@ -2889,18 +2911,25 @@ export type Repeat =
 
 export type Request = {
   aired?: Maybe<Scalars['Int']['output']>;
+  /** The book it became. */
+  book?: Maybe<Book>;
   createdAt: Scalars['Int']['output'];
   decidedAt?: Maybe<Scalars['Int']['output']>;
+  /** How that's going, once it's approved. */
+  download?: Maybe<RequestedDownload>;
   have?: Maybe<Scalars['Int']['output']>;
   id: Scalars['Int']['output'];
-  kind: TitleKind;
+  kind: AddMediaKind;
   library?: Maybe<Scalars['String']['output']>;
   name: Scalars['String']['output'];
   note?: Maybe<Scalars['String']['output']>;
   overview?: Maybe<Scalars['String']['output']>;
   poster?: Maybe<Scalars['String']['output']>;
-  provider: Provider;
+  /** None when it's for a release. */
+  provider?: Maybe<Provider>;
   providerId: Scalars['String']['output'];
+  /** What to download, when that's what was asked for. */
+  release?: Maybe<RequestedRelease>;
   seriesId?: Maybe<Scalars['Int']['output']>;
   state: RequestState;
   title?: Maybe<Title>;
@@ -2908,10 +2937,30 @@ export type Request = {
   year?: Maybe<Scalars['Int']['output']>;
 };
 
+export type RequestProgress =
+  | 'DOWNLOADING'
+  | 'FAILED'
+  /** It's in the library. */
+  | 'READY';
+
 export type RequestState =
   | 'APPROVED'
   | 'DECLINED'
   | 'PENDING';
+
+export type RequestedDownload = {
+  /** From 0 to 1. */
+  progress: Scalars['Float']['output'];
+  state: RequestProgress;
+};
+
+/** The release that was asked for. */
+export type RequestedRelease = {
+  page?: Maybe<Scalars['String']['output']>;
+  size?: Maybe<Scalars['Int']['output']>;
+  source: Scalars['String']['output'];
+  title: Scalars['String']['output'];
+};
 
 export type RequestsConfig = {
   monitor: Monitor;

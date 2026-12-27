@@ -6,13 +6,18 @@ use iced_widget::{Column, Element, Row, Stack, Widget, column, container, image,
 
 use super::article::Article;
 use super::{Books, Message, SCROLL, model};
-use crate::route::Route;
 use crate::ui::Look;
 use crate::ui::controls::{button, icon_button, input, panel};
-use crate::ui::icon::{Icon, icon};
+use crate::ui::icon::Icon;
 use crate::ui::text::{self as ty, text};
 
-pub fn view<'a>(books: &'a Books, reading: bool, look: &Look) -> Element<'a, Message> {
+/// The reader; a book's own page is with the library's (`browsing/view/book.rs`).
+pub fn view<'a>(books: &'a Books, insets: (f32, f32), look: &Look) -> Element<'a, Message> {
+    if let (Some(comic), Some(book)) = (&books.comic, &books.detail) {
+        let cover = books.images.get(if comic.next.is_some() { "next" } else { "cover" });
+        let notice = books.notice.as_deref();
+        return super::comic::view::view(comic, book, cover, notice, insets, books.fullscreen, look);
+    }
     let Some(book) = &books.detail else {
         return container(
             column![
@@ -24,91 +29,6 @@ pub fn view<'a>(books: &'a Books, reading: bool, look: &Look) -> Element<'a, Mes
         .center(Fill)
         .boxed();
     };
-    if !reading {
-        let cover = if let Some(handle) = books.images.get("cover") {
-            image(handle.clone()).width(180).content_fit(iced_core::ContentFit::Contain).boxed()
-        } else {
-            container(icon(Icon::BookOpen, 48.0).color(look.ink_3)).width(180).height(270).center_y(270).boxed()
-        };
-        let finished = book.card.reading.as_ref().is_some_and(|r| r.finished);
-        let progress = book.card.reading.as_ref().map_or(0, |r| (r.progress * 100.0).floor() as usize);
-        let mut actions = row![
-            button(if progress > 0 && !finished { "Continue reading" } else { "Read" }, look)
-                .primary()
-                .icon(Icon::BookOpen)
-                .on_press(Message::Go(Route::Read(book.card.id as u64, None)))
-                .boxed(),
-            button(if finished { "Mark not started" } else { "Mark read" }, look)
-                .on_press_maybe((!books.busy).then_some(Message::Finish(!finished)))
-                .boxed()
-        ]
-        .spacing(8);
-        if books.can_edit {
-            actions = actions.push(
-                button("Refresh details", look)
-                    .plain()
-                    .on_press_maybe((!books.busy).then_some(Message::Refresh))
-                    .boxed(),
-            );
-        }
-        let mut info = column![
-            text(&book.card.title, ty::TITLE, look.ink).font(ty::SEMIBOLD),
-            text(book.card.authors.join(" & "), ty::BASE, look.ink_2),
-            actions
-        ]
-        .spacing(16);
-        if let Some(series) = &book.card.series {
-            info = info.push(
-                text(
-                    format!("{series}{}", book.card.series_index.map_or(String::new(), |n| format!(" · Book {n}"))),
-                    ty::SM,
-                    look.ink_2,
-                )
-                .boxed(),
-            );
-        }
-        if let Some(description) = &book.description {
-            info = info.push(
-                text(description, ty::BASE, look.ink).line_height(iced_core::text::LineHeight::Relative(1.625)).boxed(),
-            );
-        }
-        let facts = [
-            book.publisher.clone(),
-            book.published.clone().or_else(|| book.card.year.map(|n| n.to_string())),
-            book.language.clone(),
-            Some(book.format.clone()),
-            Some(format!("{} chapters", book.chapter_count)),
-            Some(format!("{:.1} MB", book.size as f64 / 1_000_000.0)),
-            book.isbn.as_ref().map(|n| format!("ISBN {n}")),
-            book.pages.map(|n| format!("{n:.0} pages")),
-            book.rating.map(|n| format!("Rating {n}")),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
-        info = info
-            .push(text(facts, ty::SM, look.ink_3).boxed())
-            .push(text(book.genres.join(", "), ty::SM, look.ink_2).boxed());
-        if let Some(url) = &book.provider_url {
-            info = info.push(button("View source", look).plain().on_press(Message::Link(url.clone())).boxed());
-        }
-        if progress > 0 {
-            info = info.push(text(format!("{progress}% read"), ty::SM, look.ink_2).boxed());
-        }
-        let body = column![
-            button("Back to library", look)
-                .plain()
-                .on_press(Message::Go(Route::Library(book.card.library.clone())))
-                .boxed(),
-            row![cover, info.width(Fill)].spacing(32),
-            quotes(books, look)
-        ]
-        .spacing(28)
-        .padding(32)
-        .width(Fill.max(1120));
-        return scrollable(container(body).center_x(Fill)).height(Fill).boxed();
-    }
     let pct = books.document.as_ref().map_or(0, |doc| model::percent(books.position, doc.length));
     let mut main = Column::new();
     if !books.focused {
@@ -240,7 +160,16 @@ pub fn view<'a>(books: &'a Books, reading: bool, look: &Look) -> Element<'a, Mes
         }
         body = body.push(scrollable(list).width(300).height(Fill).boxed());
     } else if books.show_quotes {
-        body = body.push(scrollable(quotes(books, look)).width(320).height(Fill).boxed());
+        body = body.push(
+            scrollable(
+                column![text("Quotes", ty::LG, look.ink).font(ty::SEMIBOLD), quotes(books, look)]
+                    .spacing(16)
+                    .padding(20),
+            )
+            .width(320)
+            .height(Fill)
+            .boxed(),
+        );
     }
     main = main.push(body.boxed()).height(Fill);
     let main: Element<'a, Message> = main.boxed();
@@ -260,8 +189,8 @@ pub fn view<'a>(books: &'a Books, reading: bool, look: &Look) -> Element<'a, Mes
     }
 }
 
-fn quotes<'a>(books: &'a Books, look: &Look) -> Element<'a, Message> {
-    let mut list = column![text("Quotes", ty::LG, look.ink).font(ty::SEMIBOLD)].spacing(16).padding(20);
+pub fn quotes<'a>(books: &'a Books, look: &Look) -> Element<'a, Message> {
+    let mut list = Column::new().spacing(16);
     if books.quotes().is_empty() {
         list = list.push(text("Select text in the reader to save a quote.", ty::SM, look.ink_3).boxed());
     }

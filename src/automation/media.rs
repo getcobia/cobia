@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use std::sync::LazyLock;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use async_graphql::Enum;
 use regex::Regex;
@@ -38,6 +39,50 @@ impl AddMediaKind {
     }
 }
 
+/// Something Add media offered, as it can be asked for.
+#[derive(Debug, Clone)]
+pub struct Offer {
+    pub kind: AddMediaKind,
+    pub title: String,
+    pub year: Option<i64>,
+    pub poster: Option<String>,
+    pub overview: Option<String>,
+    pub release: Release,
+}
+
+/// What Add media offered lately, by its `id`, so what's asked for is known to be from a source.
+#[derive(Default)]
+pub struct Offers(Mutex<OffersInner>);
+
+#[derive(Default)]
+struct OffersInner {
+    by_id: HashMap<String, Arc<Offer>>,
+    order: VecDeque<String>,
+}
+
+impl Offers {
+    const MOST: usize = 10_000;
+
+    pub fn keep(&self, offers: impl IntoIterator<Item = (String, Offer)>) {
+        let mut kept = self.0.lock().unwrap();
+
+        for (id, offer) in offers {
+            if kept.by_id.insert(id.clone(), Arc::new(offer)).is_none() {
+                kept.order.push_back(id);
+            }
+        }
+
+        while kept.by_id.len() > Self::MOST {
+            let Some(oldest) = kept.order.pop_front() else { break };
+            kept.by_id.remove(&oldest);
+        }
+    }
+
+    pub fn get(&self, id: &str) -> Option<Arc<Offer>> {
+        self.0.lock().unwrap().by_id.get(id).cloned()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedMedia {
     pub kind: AddMediaKind,
@@ -66,7 +111,7 @@ static VOLUME_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(?:vol(?:ume)?s?\.?\s*\d+(?:\s*[-–~]\s*(?:vol(?:ume)?\.?\s*)?\d+)?|v\d{1,3}(?:\s*[-–~]\s*v?\d{1,3})?)\b").unwrap()
 });
 static FORMAT_BOOK_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\b(kepub|epub|fb2(?:\.zip)?|mobi|azw3?|pdf|txt)\b").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)\b(kepub|epub|fb2(?:\.zip)?|mobi|azw3?|cbz|cbr|pdf|txt)\b").unwrap());
 static FORMAT_MUSIC_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(24\s*bit\s*flac|flac|alac|mp3\s*320|320\s*kbps|mp3|aac|opus|ogg|wav)\b").unwrap()
 });
@@ -77,7 +122,7 @@ static CUT_VIDEO_TAIL: LazyLock<Regex> = LazyLock::new(|| {
 });
 static CUT_BOOK_TAIL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\s+\b(?:epub|kepub|fb2|mobi|azw3?|pdf|digital|retail|ebook|e-book|light\s*novel|ln|eng|english)\b.*$",
+        r"(?i)\s+\b(?:epub|kepub|fb2|mobi|azw3?|cbz|cbr|pdf|digital|retail|ebook|e-book|light\s*novel|ln|eng|english)\b.*$",
     )
     .unwrap()
 });
@@ -85,7 +130,7 @@ static CUT_MUSIC_TAIL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\s+\b(?:flac|mp3|alac|aac|opus|ogg|wav|320\s*kbps|24\s*bit|16\s*bit|hi-?res|cd\s*rip|web-?flac|web|lossless)\b.*$").unwrap()
 });
 static FILE_EXT_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\.(?:mkv|mp4|avi|epub|kepub|fb2|txt|zip|rar|7z|flac|mp3|m4a)$").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)\.(?:mkv|mp4|avi|epub|kepub|fb2|cbz|cbr|txt|zip|rar|7z|flac|mp3|m4a)$").unwrap());
 static MULTI_SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s{2,}").unwrap());
 
 pub fn classify_release(release: &Release) -> AddMediaKind {
@@ -290,6 +335,11 @@ mod tests {
 
         let r2 = rel("Spice and Wolf Vol. 01-24 [Light Novel] [EPUB]", &[]);
         assert_eq!(classify_release(&r2), AddMediaKind::Book);
+
+        let comic = parse_media_release(&rel("Paper Lanterns Vol. 3 CBZ Digital", &[]));
+        assert_eq!(comic.kind, AddMediaKind::Book);
+        assert_eq!(comic.title, "Paper Lanterns");
+        assert_eq!(comic.format.as_deref(), Some("CBZ"));
     }
 
     #[test]

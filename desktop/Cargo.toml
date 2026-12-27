@@ -9,6 +9,17 @@ license = "AGPL-3.0-or-later"
 authors = ["Phrolova <me@phrolova.moe>"]
 repository = "https://github.com/getcobia/cobia"
 
+# Pictures take seconds each to decode and scale without this.
+[profile.dev.package]
+fdeflate.opt-level = 3
+image.opt-level = 3
+image-webp.opt-level = 3
+miniz_oxide.opt-level = 3
+png.opt-level = 3
+simd-adler32.opt-level = 3
+zune-core.opt-level = 3
+zune-jpeg.opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

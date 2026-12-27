@@ -112,6 +112,16 @@ pub fn virtual_poster_grid<'a, Message: 'a>(
     caption_height: f32,
     card: impl Fn(usize) -> Element<'a, Message> + 'a,
 ) -> Element<'a, Message> {
+    virtual_grid(count, caption_height, false, card)
+}
+
+/// [`virtual_poster_grid`], each row from the right when it's `rtl`.
+pub fn virtual_grid<'a, Message: 'a>(
+    count: usize,
+    caption_height: f32,
+    rtl: bool,
+    card: impl Fn(usize) -> Element<'a, Message> + 'a,
+) -> Element<'a, Message> {
     let card = std::rc::Rc::new(card);
     responsive(move |size| {
         let columns = (((size.width + 20.0) / 172.0).floor() as usize).max(1);
@@ -121,7 +131,7 @@ pub fn virtual_poster_grid<'a, Message: 'a>(
             let card = card.clone();
             super::visible::deferred(height, move || {
                 Row::with_children((0..columns).map(|c| {
-                    let i = r * columns + c;
+                    let i = r * columns + if rtl { columns - 1 - c } else { c };
                     if i < count {
                         container(card(i)).width(Length::Fill).boxed()
                     } else {
@@ -340,6 +350,146 @@ impl<Message> CoreWidget<Message, Theme, Renderer> for Aspect<'_, Message> {
     }
 }
 
+/// Where something under `content` goes beside it, given its size.
+type Place = Box<dyn Fn(iced_core::Size) -> iced_core::Rectangle>;
+
+/// `content` with `below` drawn under it, each where it's placed, past its edges too. Nothing
+/// below takes the pointer.
+pub fn over<'a, Message: 'a>(
+    content: Element<'a, Message>,
+    below: Vec<(Element<'a, Message>, Place)>,
+) -> Element<'a, Message> {
+    let (mut children, mut places) = (vec![content], Vec::new());
+    for (layer, place) in below {
+        children.push(layer);
+        places.push(place);
+    }
+    Over { children, places }.boxed()
+}
+
+/// `page` with `glow` behind the top `height` of it, from `above` where it starts.
+pub fn behind<'a, Message: 'a>(
+    page: Element<'a, Message>,
+    glow: Element<'a, Message>,
+    height: f32,
+    above: f32,
+) -> Element<'a, Message> {
+    let place = move |size: iced_core::Size| {
+        iced_core::Rectangle::new(iced_core::Point::new(0.0, -above), iced_core::Size::new(size.width, height))
+    };
+    over(page, vec![(glow, Box::new(place))])
+}
+
+struct Over<'a, Message> {
+    /// The content, then what's under it, the lowest first.
+    children: Vec<Element<'a, Message>>,
+    places: Vec<Place>,
+}
+
+impl<Message> iced_core::widget::Meta for Over<'_, Message> {}
+
+impl<Message> CoreWidget<Message, Theme, Renderer> for Over<'_, Message> {
+    fn tag(&self) -> widget::tree::Tag {
+        widget::tree::Tag::stateless()
+    }
+
+    fn diff(&mut self, tree: &mut widget::Tree) {
+        tree.diff_children(&mut self.children);
+    }
+
+    fn size(&self) -> iced_core::Size<Length> {
+        self.children[0].size()
+    }
+
+    fn layout(&mut self, tree: &mut widget::Tree, renderer: &Renderer, limits: &iced_core::layout::Limits) {
+        let (content, below) = self.children.split_first_mut().expect("content");
+        let (first, rest) = tree.children.split_first_mut().expect("content");
+        content.layout(first, renderer, limits);
+        tree.size = first.size;
+        for ((layer, place), tree) in below.iter_mut().zip(&self.places).zip(rest) {
+            let bounds = place(first.size);
+            layer.layout(tree, renderer, &iced_core::layout::Limits::new(bounds.size(), bounds.size()));
+            tree.translation = iced_core::Vector::new(bounds.x, bounds.y);
+        }
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut widget::Tree,
+        layout: iced_core::Layout,
+        viewport: &iced_core::Rectangle,
+        renderer: &Renderer,
+        operation: &mut dyn widget::Operation,
+    ) {
+        let (layout, tree) = layout.iter_mut(&mut tree.children).next().expect("content");
+        self.children[0].operate(tree, layout, viewport, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut widget::Tree,
+        event: &iced_core::Event,
+        layout: iced_core::Layout,
+        cursor: iced_core::mouse::Cursor,
+        renderer: &Renderer,
+        shell: &mut iced_core::Shell<'_, Message>,
+        viewport: &iced_core::Rectangle,
+    ) {
+        for (i, (child, (layout, tree))) in
+            self.children.iter_mut().zip(layout.iter_mut(&mut tree.children)).enumerate()
+        {
+            let cursor = if i == 0 { cursor } else { iced_core::mouse::Cursor::Unavailable };
+            child.update(tree, event, layout, cursor, renderer, shell, viewport);
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &widget::Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &iced_core::renderer::Style,
+        layout: iced_core::Layout,
+        cursor: iced_core::mouse::Cursor,
+        viewport: &iced_core::Rectangle,
+    ) {
+        use iced_core::Renderer as _;
+        let mut children = self.children.iter().zip(layout.iter(&tree.children));
+        let (content, (at, state)) = children.next().expect("content");
+        for (layer, (layout, tree)) in children {
+            renderer.with_layer(*viewport, |renderer| {
+                layer.draw(tree, renderer, theme, style, layout, iced_core::mouse::Cursor::Unavailable, viewport);
+            });
+        }
+        renderer.with_layer(*viewport, |renderer| content.draw(state, renderer, theme, style, at, cursor, viewport));
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &widget::Tree,
+        layout: iced_core::Layout,
+        cursor: iced_core::mouse::Cursor,
+        viewport: &iced_core::Rectangle,
+        renderer: &Renderer,
+    ) -> iced_core::mouse::Interaction {
+        let (layout, tree) = layout.iter(&tree.children).next().expect("content");
+        self.children[0].mouse_interaction(tree, layout, cursor, viewport, renderer)
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut widget::Tree,
+        layout: iced_core::Layout,
+        renderer: &Renderer,
+        viewport: &iced_core::Rectangle,
+        translation: iced_core::Vector,
+        window: iced_core::Size,
+    ) -> Vec<iced_core::overlay::Element<'b, Message, Theme, Renderer>> {
+        let (layout, tree) = layout.iter_mut(&mut tree.children).next().expect("content");
+        self.children[0].overlay(tree, layout, renderer, viewport, translation, window)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -369,11 +519,12 @@ mod tests {
         let card = |i| {
             super::super::media::poster(
                 super::super::media::Poster {
-                    name: "A poster",
+                    name: "A poster".into(),
                     picture: None,
                     arrived: None,
                     caption: format!("Card {i}"),
                     progress: None,
+                    behind: Vec::new(),
                     corner: None,
                 },
                 (),

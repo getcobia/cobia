@@ -521,6 +521,51 @@ pub fn dialog<'a>(app: &'a App, look: &Look) -> Option<View<'a>> {
                         )
                         .boxed(),
                 );
+            } else if b.can().request {
+                let libraries = b.media_libraries(&item.kind);
+                let taken = item.requested || item.downloading;
+                if libraries.is_empty() {
+                    let kind = super::discover::kind_label(&item.kind).to_lowercase();
+                    let words = format!("There's no {kind} library things can be downloaded into yet.");
+                    content = content.push(text(words, ty::SM, look.ink_2).boxed());
+                } else if !taken {
+                    if libraries.len() > 1 {
+                        content = content.push(field(
+                            "Library",
+                            crate::ui::select::select(
+                                (!b.pick_library.is_empty()).then(|| b.pick_library.clone()),
+                                libraries.iter().map(|l| l.name.clone()).collect::<Vec<_>>(),
+                                Clone::clone,
+                                move |name| msg(b, Message::PickLibrary(name)),
+                                look,
+                            ),
+                            None,
+                            look,
+                        ));
+                    }
+                    content = content.push(field(
+                        "A note for the admin (optional)",
+                        input("request-note", &b.note, "", move |n| msg(b, Message::Note(n)), look).boxed(),
+                        None,
+                        look,
+                    ));
+                }
+                let label = if item.requested {
+                    "Requested"
+                } else if item.downloading {
+                    "Downloading"
+                } else {
+                    "Request"
+                };
+                footer.push(
+                    button(label, look)
+                        .primary()
+                        .icon(Icon::Send)
+                        .on_press_maybe((!b.busy && !taken && !b.pick_library.is_empty()).then(|| {
+                            act(b, Action::RequestMedia(item.clone(), b.pick_library.clone(), b.note.clone()))
+                        }))
+                        .boxed(),
+                );
             }
         },
         Dialog::Releases { series, season, episodes, name } => {

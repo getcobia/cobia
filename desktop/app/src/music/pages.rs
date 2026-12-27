@@ -30,6 +30,7 @@ pub fn page<'a>(
     music: &'a Music,
     kept: &crate::offline::Downloads,
     counts: Option<(i64, i64)>,
+    above: f32,
     look: &Look,
 ) -> View<'a> {
     let detail = music.detail.as_ref();
@@ -45,10 +46,7 @@ pub fn page<'a>(
     match glow.zip(tint) {
         Some(((height, size, center), color)) => {
             let glow = effects::ambient(Ambient { color: color.scale_alpha(0.24), size, center, reach: 0.7 });
-            Stack::with_children([page])
-                .push_under(container(glow).width(Fill).height(height).boxed())
-                .width(Fill)
-                .boxed()
+            layout::behind(page, glow, height, above)
         },
         None => page,
     }

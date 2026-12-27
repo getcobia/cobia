@@ -4,10 +4,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { BookOpen, Check, Download, ExternalLink, Highlighter, RefreshCw, Star, Undo2 } from 'lucide-react'
 import { type CSSProperties, useState } from 'react'
-import { percent, sameSeries } from '@cobia/shared/books'
+import { manyLanguages, percent, related } from '@cobia/shared/books'
 import { language } from '@cobia/shared/format'
-import { type BookCard, BooksQuery, RefreshBook, SetBookFinished, bookQuery, byline, contentQuery, patchReading, volume } from '../books/api'
-import { BookCover, BookGrid, BookTile } from '../books/components'
+import { BooksQuery, RefreshBook, SetBookFinished, bookQuery, byline, contentQuery, patchReading, volume } from '../books/api'
+import { BookCover, BookGrid, BookTile, progress } from '../books/components'
+import { Previews } from '../books/comic/Previews'
 import { useBookQuotes } from '../books/quotes'
 import { Empty, Page, Section } from '../components/Page'
 import { TitleSkeleton } from '../components/Skeleton'
@@ -19,23 +20,11 @@ import { useTitle } from '../lib/title'
 
 export const Route = createFileRoute('/book/$id')({ component: BookPage })
 
-const formats = { EPUB: 'EPUB', FB2: 'FictionBook', TXT: 'Plain text' }
+const formats = { EPUB: 'EPUB', FB2: 'FictionBook', TXT: 'Plain text', CBZ: 'Comic book' }
 const providers: Record<string, string> = { 'apple-books': 'Apple Books', 'open-library': 'Open Library' }
 
 function size(bytes: number) {
   return bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`
-}
-
-/** The rest of its series, or else more by whoever wrote it. */
-function related(book: BookCard, all: BookCard[]): { title: string; books: BookCard[] } | null {
-  const others = all.filter((b) => b.id !== book.id)
-  if (book.series) {
-    const series = others.filter((b) => sameSeries(b.series, book.series))
-    if (series.length) return { title: `More in ${book.series}`, books: series }
-  }
-  const author = book.authors[0]
-  const by = author ? others.filter((b) => b.authors.includes(author)) : []
-  return by.length ? { title: `More by ${author}`, books: by } : null
 }
 
 function BookPage() {
@@ -81,14 +70,17 @@ function BookPage() {
   const tint = book.coverTint
   const r = book.reading
   const started = !!r && !r.finished && r.position > 0
-  const series = [book.series, volume(book.seriesIndex)].filter(Boolean).join(' · ')
+  const comic = book.format === 'CBZ'
+  const pages = comic ? book.length : book.pages
+  const series = [book.series, volume(book.seriesIndex, book.format)].filter(Boolean).join(' · ')
   const facts = [
     book.year,
     book.chapterCount > 0 && `${book.chapterCount} chapter${book.chapterCount === 1 ? '' : 's'}`,
-    book.pages && `${book.pages} pages`,
+    pages && `${pages} page${pages === 1 ? '' : 's'}`,
     formats[book.format],
   ].filter(Boolean)
   const others = library ? related(book, library) : null
+  const many = !!others && manyLanguages([book, ...others.books])
   const long = (book.description?.length ?? 0) > 700
   // The text is most of the wait to start reading: fetched when someone's about to.
   const prefetch = () => void qc.prefetchQuery(contentQuery(book.content))
@@ -124,7 +116,7 @@ function BookPage() {
             {started && (
               <div className="mt-5 flex max-w-sm items-center gap-3">
                 <Progress value={r.progress} className="flex-1" />
-                <span className="text-xs text-ink-2 tabular">{percent(r.position, book.length)}%</span>
+                <span className="text-xs text-ink-2 tabular">{comic ? `Page ${r.position + 1} of ${book.length}` : `${percent(r.position, book.length)}%`}</span>
               </div>
             )}
             <div className="mt-6 flex flex-wrap items-center gap-2">
@@ -144,7 +136,7 @@ function BookPage() {
                   <RefreshCw className="size-4.5" /> Refresh details
                 </Button>
               )}
-              <QuotesLink book={book.id} />
+              {!comic && <QuotesLink book={book.id} />}
             </div>
           </div>
         </div>
@@ -170,6 +162,24 @@ function BookPage() {
           </div>
         )}
 
+        {comic && (
+          <div className="mt-10">
+            <Previews book={book} at={started ? r.position : null} />
+          </div>
+        )}
+
+        {others && (
+          <div className={comic ? '' : 'mt-12'}>
+            <Section title={others.title}>
+              <BookGrid>
+                {others.books.slice(0, 12).map((b) => (
+                  <BookTile key={b.id} book={b} label={many && language(b.language) ? [language(b.language), progress(b)].filter(Boolean).join(' · ') : undefined} />
+                ))}
+              </BookGrid>
+            </Section>
+          </div>
+        )}
+
         <p className="mt-8 text-xs leading-relaxed text-ink-3">
           {[
             book.publisher,
@@ -189,18 +199,6 @@ function BookPage() {
             </>
           )}
         </p>
-
-        {others && (
-          <div className="mt-12">
-            <Section title={others.title}>
-              <BookGrid>
-                {others.books.slice(0, 12).map((b) => (
-                  <BookTile key={b.id} book={b} />
-                ))}
-              </BookGrid>
-            </Section>
-          </div>
-        )}
       </Page>
     </div>
   )

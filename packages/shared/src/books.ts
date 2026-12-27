@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // A book as both readers show it (the server's /api/books/:id/content), and
 // where someone is in it. Positions count characters of text, so the same
-// one lands on the same sentence on any screen and at any size.
+// one lands on the same sentence on any screen and at any size. In a comic
+// (comics.ts) they count pages.
 
 export const BOLD = 1
 export const ITALIC = 2
@@ -26,11 +27,15 @@ export type Block = {
   /** An image's path in the book, under the book's `files`. */
   src?: string
   alt?: string
+  /** An image's size in pixels, when it's known. */
+  w?: number
+  h?: number
 }
 
 export type Chapter = { title: string; block: number; at: number; depth: number }
 
-export type BookDocument = { length: number; chapters: Chapter[]; blocks: Block[]; supplements?: Block[][] }
+/** `strip`: pages drawn to be scrolled through as one, as webtoons are. */
+export type BookDocument = { length: number; chapters: Chapter[]; blocks: Block[]; strip?: boolean; supplements?: Block[][] }
 
 /** Internal links number supplementary files after the main blocks. Stop at the file boundary. */
 export function supplementAt(doc: BookDocument, block: number): Block[] | null {
@@ -266,17 +271,19 @@ export function createProgressSaver(save: (position: number, at: number) => Prom
 }
 
 /** What a library's tile needs of a book to put it on a shelf. */
-type Shelved = { series?: string | null; seriesIndex?: number | null; reading?: { position: number; finished: boolean; updatedAt: number } | null }
+type Shelved = { series?: string | null; seriesIndex?: number | null; language?: string | null; reading?: { position: number; finished: boolean; updatedAt: number } | null }
 
 /** A book on its own, or a series' books stacked as one. */
 export type Shelf<B> = { kind: 'book'; book: B } | { kind: 'series'; series: string; books: B[]; current: B; read: number }
 
 /** The book a series is at: the one being read (the latest), or else the next one not read yet. */
 export function currentOf<B extends Shelved>(books: B[]): B {
+  // Read in one language, it's read.
+  const finished = (b: B) => !!b.reading?.finished || books.some((o) => !!o.reading?.finished && o.seriesIndex != null && o.seriesIndex === b.seriesIndex && !sameLanguage(o, b))
   const reading = books.filter((b) => b.reading && !b.reading.finished && b.reading.position > 0)
   if (reading.length) return reading.reduce((a, b) => (b.reading!.updatedAt > a.reading!.updatedAt ? b : a))
-  const last = books.map((b) => !!b.reading?.finished).lastIndexOf(true)
-  return books.slice(last + 1).find((b) => !b.reading?.finished) ?? books.find((b) => !b.reading?.finished) ?? books[0]
+  const last = books.map(finished).lastIndexOf(true)
+  return books.slice(last + 1).find((b) => !finished(b)) ?? books.find((b) => !finished(b)) ?? books[0]
 }
 
 /** A series' books in order, the ones without a number last. */
@@ -286,6 +293,46 @@ export function inOrder<B extends Shelved>(books: B[]): B[] {
 
 export function sameSeries(a: string | null | undefined, b: string | null | undefined): boolean {
   return !!a && !!b && a.toLowerCase() === b.toLowerCase()
+}
+
+const spoken = (b: Shelved) => b.language?.toLowerCase().split(/[-_]/)[0] || null
+
+function sameLanguage(a: Shelved, b: Shelved): boolean {
+  return spoken(a) === spoken(b)
+}
+
+/** Whether a series' books are in more than one language, so each has to say which. */
+export function manyLanguages(books: Shelved[]): boolean {
+  return new Set(books.map(spoken)).size > 1
+}
+
+/** `book` in each language it's here in, itself among them, or none when that's the only one. */
+export function editionsOf<B extends Shelved & { id: number; format: string }>(book: B, books: B[]): B[] {
+  if (book.seriesIndex == null) return []
+  const out = [book]
+  for (const b of books) {
+    if (b.id !== book.id && b.format === book.format && b.seriesIndex === book.seriesIndex && sameSeries(b.series, book.series) && !out.some((o) => sameLanguage(o, b))) out.push(b)
+  }
+  return out.length > 1 ? out.sort((a, b) => (spoken(a) ?? '~').localeCompare(spoken(b) ?? '~')) : []
+}
+
+/** The book numbered after `book` in its series, if there's one: in its own language, if that's here. */
+export function nextInSeries<B extends Shelved & { id: number }>(book: B, books: B[]): B | null {
+  const at = book.seriesIndex
+  if (at == null) return null
+  const after = inOrder(books.filter((b) => b.id !== book.id && sameSeries(b.series, book.series) && b.seriesIndex != null && b.seriesIndex > at))
+  return after.find((b) => sameLanguage(b, book)) ?? after[0] ?? null
+}
+
+/** What else there is to read beside a book: the rest of its series, or more by whoever wrote it, or just more of its library. */
+export function related<B extends Shelved & { id: number; library: string; authors: string[] }>(book: B, all: B[]): { title: string; books: B[] } | null {
+  const others = all.filter((b) => b.id !== book.id)
+  const [author] = book.authors
+  const series = others.filter((b) => sameSeries(b.series, book.series))
+  if (series.length) return { title: `More in ${book.series}`, books: series }
+  const by = author ? others.filter((b) => b.authors.includes(author)) : []
+  if (by.length) return { title: `More by ${author}`, books: by }
+  return others.length ? { title: `More in ${book.library}`, books: others } : null
 }
 
 /** Books as they're shelved: a series with two or more of them is one stack, where the first of them is. */

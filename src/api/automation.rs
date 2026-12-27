@@ -14,6 +14,7 @@ use super::settings::Settings;
 use crate::auth::{self, User};
 use crate::automation::fsops::UndoReport;
 use crate::automation::matching::Numbering;
+use crate::automation::media::AddMediaKind;
 use crate::automation::naming::Style;
 use crate::automation::renames::Applied;
 use crate::automation::series::Counts;
@@ -895,15 +896,19 @@ pub struct HistoryBatch {
     operations: Vec<FileOperation>,
 }
 
+mod media_requests;
+use media_requests::{NewMediaRequest, RequestedDownload, RequestedRelease};
+
 #[derive(SimpleObject)]
 pub struct Request {
     id: i64,
 
     user: Option<User>,
-    provider: Provider,
+    /// None when it's for a release.
+    provider: Option<Provider>,
     provider_id: String,
     name: String,
-    kind: TitleKind,
+    kind: AddMediaKind,
     year: Option<i64>,
     poster: Option<String>,
     overview: Option<String>,
@@ -919,36 +924,48 @@ pub struct Request {
     have: Option<i64>,
 
     aired: Option<i64>,
+
+    /// What to download, when that's what was asked for.
+    release: Option<RequestedRelease>,
+    /// How that's going, once it's approved.
+    download: Option<RequestedDownload>,
+    /// The book it became.
+    book: Option<super::books::BookView>,
 }
 
 #[cfg(test)]
 mod request_history_tests;
+#[cfg(test)]
+mod request_media_tests;
 
 async fn requests(ctx: &Context<'_>, id: Option<i64>) -> ApiResult<Vec<Request>> {
     let (state, user) = (ctx.state(), ctx.user()?);
     let access = ctx.access()?;
 
-    type Row = (
-        i64,
-        i64,
-        String,
-        String,
-        String,
-        Option<i64>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        String,
-        Option<i64>,
-        Option<String>,
-        i64,
-        Option<i64>,
-        String,
-    );
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        id: i64,
+        user_id: i64,
+        provider: String,
+        provider_id: String,
+        title: String,
+        year: Option<i64>,
+        poster: Option<String>,
+        overview: Option<String>,
+        library: Option<String>,
+        state: String,
+        series_id: Option<i64>,
+        note: Option<String>,
+        created_at: i64,
+        decided_at: Option<i64>,
+        kind: String,
+        release: Option<sqlx::types::Json<Release>>,
+        download_id: Option<i64>,
+    }
 
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT r.id, r.user_id, r.provider, r.provider_id, r.title, r.year, r.poster, r.overview, r.library, r.state,
-                r.series_id, r.note, r.created_at, r.decided_at, r.kind
+                r.series_id, r.note, r.created_at, r.decided_at, r.kind, r.release, r.download_id
          FROM requests r
          WHERE (?1 OR r.user_id = ?2)
            AND (r.id = ?3 OR (?3 IS NULL AND (r.state = 'pending' OR r.id IN (
@@ -966,7 +983,7 @@ async fn requests(ctx: &Context<'_>, id: Option<i64>) -> ApiResult<Vec<Request>>
 
     let mut out = Vec::new();
 
-    for (
+    for Row {
         id,
         user_id,
         provider,
@@ -976,15 +993,17 @@ async fn requests(ctx: &Context<'_>, id: Option<i64>) -> ApiResult<Vec<Request>>
         poster,
         overview,
         library,
-        st,
+        state: st,
         series_id,
         note,
         created_at,
         decided_at,
         kind,
-    ) in rows
+        release,
+        download_id,
+    } in rows
     {
-        let kind = TitleKind::parse(&kind);
+        let kind = AddMediaKind::parse(&kind).unwrap_or(AddMediaKind::Show);
         let progress = match series_id {
             Some(s) => sqlx::query_as::<_, (i64, i64)>(
                 "SELECT COALESCE(SUM(state = 'done'), 0), COUNT(*) FROM episodes WHERE series_id = ? AND season > 0 AND (aired = 1 OR air_at <= ?)",
@@ -1002,14 +1021,19 @@ async fn requests(ctx: &Context<'_>, id: Option<i64>) -> ApiResult<Vec<Request>>
                 Err(_) => None,
             },
             None => match (kind, library.as_deref()) {
-                (TitleKind::Movie, Some(library)) => {
+                (AddMediaKind::Movie, Some(library)) if release.is_none() => {
                     movies::item_id(&state.db, library, &provider, &provider_id).await?
                 },
                 _ => None,
             },
         };
 
-        let title_obj = match item {
+        let (download, book, imported_item) = match download_id {
+            Some(download) => media_requests::outcome(state, user, download).await?,
+            None => (None, None, None),
+        };
+
+        let title_obj = match item.or(imported_item) {
             Some(i) => Title::load(state, &access, i).await?,
             None => None,
         };
@@ -1017,7 +1041,7 @@ async fn requests(ctx: &Context<'_>, id: Option<i64>) -> ApiResult<Vec<Request>>
         out.push(Request {
             id,
             user: auth::load_user(state, user_id).await?,
-            provider: if provider == "anilist" { Provider::Anilist } else { Provider::Tmdb },
+            provider: provider_of(&provider),
             provider_id,
             name: title,
             kind,
@@ -1033,10 +1057,21 @@ async fn requests(ctx: &Context<'_>, id: Option<i64>) -> ApiResult<Vec<Request>>
             decided_at,
             have: progress.map(|p| p.0),
             aired: progress.map(|p| p.1),
+            release: release.map(|r| RequestedRelease::for_user(r.0, user)),
+            download,
+            book,
         });
     }
 
     Ok(out)
+}
+
+fn provider_of(name: &str) -> Option<Provider> {
+    match name {
+        media_requests::PROVIDER => None,
+        "anilist" => Some(Provider::Anilist),
+        _ => Some(Provider::Tmdb),
+    }
 }
 
 async fn request(ctx: &Context<'_>, id: i64) -> ApiResult<Request> {
@@ -1058,6 +1093,24 @@ pub struct NewRequest {
 #[cfg(test)]
 mod request_auto_approval_tests;
 
+/// Whether `user` can have another request waiting.
+async fn within_limit(db: &mut sqlx::SqliteConnection, user: &User) -> ApiResult<()> {
+    let perms = &user.permissions;
+
+    if perms.request_limit > 0 && !perms.manage_requests {
+        let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM requests WHERE user_id = ? AND state = 'pending'")
+            .bind(user.id)
+            .fetch_one(db)
+            .await?;
+
+        if open >= perms.request_limit as i64 {
+            return Err(ApiError::bad_request(format!("you already have {open} requests waiting; that's the limit")));
+        }
+    }
+
+    Ok(())
+}
+
 /// Asks for a title as `user`, with their permissions and limits. Returns the request's ID.
 pub(crate) async fn create_request(state: &Arc<AppState>, user: &User, input: NewRequest) -> ApiResult<i64> {
     let perms = &user.permissions;
@@ -1077,16 +1130,7 @@ pub(crate) async fn create_request(state: &Arc<AppState>, user: &User, input: Ne
     };
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
 
-    if perms.request_limit > 0 && !perms.manage_requests {
-        let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM requests WHERE user_id = ? AND state = 'pending'")
-            .bind(user.id)
-            .fetch_one(&mut *tx)
-            .await?;
-
-        if open >= perms.request_limit as i64 {
-            return Err(ApiError::bad_request(format!("you already have {open} requests waiting; that's the limit")));
-        }
-    }
+    within_limit(&mut tx, user).await?;
 
     let existing: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM requests WHERE provider = ?1 AND provider_id = ?2 AND kind = ?3 AND state = 'pending')
@@ -1127,15 +1171,30 @@ pub(crate) async fn create_request(state: &Arc<AppState>, user: &User, input: Ne
     }
     tx.commit().await?;
 
-    state.events.send(Event::Requested { request_id: id });
-
     if auto_movie.is_some() {
+        state.events.send(Event::Requested { request_id: id });
         state.automation.wake();
         state.events.send(Event::RequestDecided { request_id: id, approved: true });
         return Ok(id);
     }
 
-    if perms.auto_approve {
+    requested(state, user, id, &input.name, input.note.as_deref(), &input.library, input.poster).await
+}
+
+/// Approves the request `user` just made, if they don't have to wait for that, or else tells those
+/// who decide.
+async fn requested(
+    state: &Arc<AppState>,
+    user: &User,
+    id: i64,
+    name: &str,
+    note: Option<&str>,
+    library: &str,
+    poster: Option<String>,
+) -> ApiResult<i64> {
+    state.events.send(Event::Requested { request_id: id });
+
+    if user.permissions.auto_approve {
         let Err(error) = approve(state, id, None, None).await else { return Ok(id) };
         let status: Option<String> =
             sqlx::query_scalar("SELECT state FROM requests WHERE id = ?").bind(id).fetch_optional(&state.db).await?;
@@ -1154,13 +1213,9 @@ pub(crate) async fn create_request(state: &Arc<AppState>, user: &User, input: Ne
         &managers,
         notifications::New {
             kind: "request",
-            title: format!("{} requested {}", user.username, input.name),
-            body: input
-                .note
-                .clone()
-                .filter(|n| !n.trim().is_empty())
-                .or_else(|| Some(format!("For {}.", input.library))),
-            image: input.poster.clone(),
+            title: format!("{} requested {name}", user.username),
+            body: note.filter(|n| !n.trim().is_empty()).map(str::to_string).or_else(|| Some(format!("For {library}."))),
+            image: poster,
             link: Some("/requests".into()),
             actor_id: Some(user.id),
             ..Default::default()
@@ -1181,7 +1236,20 @@ fn library_provider(state: &AppState, library: &str) -> ApiResult<Provider> {
 mod request_library_tests;
 
 async fn approve(state: &Arc<AppState>, id: i64, admin: Option<i64>, library: Option<String>) -> ApiResult<()> {
-    let (provider, provider_id, title, year, poster, overview, req_library, kind, status, approval_token): (
+    let (
+        provider,
+        provider_id,
+        title,
+        year,
+        poster,
+        overview,
+        req_library,
+        kind,
+        status,
+        approval_token,
+        release,
+        user,
+    ): (
         String,
         String,
         String,
@@ -1192,8 +1260,12 @@ async fn approve(state: &Arc<AppState>, id: i64, admin: Option<i64>, library: Op
         String,
         String,
         Option<Vec<u8>>,
+        Option<sqlx::types::Json<Release>>,
+        i64,
     ) = sqlx::query_as(
-        "SELECT provider, provider_id, title, year, poster, overview, library, kind, state, approval_token FROM requests WHERE id = ?",
+        "SELECT provider, provider_id, title, year, poster, overview, library, kind, state, approval_token, release,
+                user_id
+         FROM requests WHERE id = ?",
     )
     .bind(id)
     .fetch_optional(&state.db)
@@ -1203,8 +1275,19 @@ async fn approve(state: &Arc<AppState>, id: i64, admin: Option<i64>, library: Op
         return Err(ApiError::conflict("this request has already been decided"));
     }
 
+    let original_library = req_library.clone();
     let library = library.or(req_library).ok_or_else(|| ApiError::bad_request("pick a library for it"))?;
-    let provider = if provider == "anilist" { Provider::Anilist } else { Provider::Tmdb };
+
+    if let Some(release) = release {
+        let kind = AddMediaKind::parse(&kind).ok_or_else(|| ApiError::bad_request("unknown media type"))?;
+        let asked =
+            media_requests::Asked { id, user, library, original_library, kind, title, poster, release: release.0 };
+        media_requests::approve(state, asked, admin).await?;
+        state.events.send(Event::RequestDecided { request_id: id, approved: true });
+        return Ok(());
+    }
+
+    let provider = provider_of(&provider).ok_or_else(|| ApiError::bad_request("it doesn't say what to download"))?;
     let config = state.config.current();
 
     if kind == "movie" {
@@ -1267,7 +1350,7 @@ async fn decide_approval(
     let result = sqlx::query(
         "UPDATE requests SET state = 'approved', series_id = ?1,
              library = COALESCE(?2, (SELECT library FROM series WHERE id = ?1), library), decided_at = ?3, decided_by = ?4
-         WHERE id = ? AND state = 'pending'",
+         WHERE id = ?5 AND state = 'pending'",
     )
     .bind(series_id)
     .bind(library)
@@ -1359,6 +1442,7 @@ async fn tell_requester(state: &AppState, id: i64, admin: &User, decision: Resul
             },
             body: match decision {
                 Ok(()) if kind == "movie" => Some("It'll show up once the movie is in the library.".into()),
+                Ok(()) if kind == "book" || kind == "music" => Some("It'll show up once it's downloaded.".into()),
                 Ok(()) => Some("It'll show up once the first episodes are in.".into()),
                 Err(reason) => reason.filter(|r| !r.trim().is_empty()),
             },
@@ -1461,7 +1545,7 @@ impl AutomationQuery {
         &self,
         ctx: &Context<'_>,
         query: Option<String>,
-        kind: Option<crate::automation::media::AddMediaKind>,
+        kind: Option<AddMediaKind>,
         source: Option<String>,
     ) -> ApiResult<super::add_media::AddMediaCatalog> {
         super::add_media::browse(ctx.state(), ctx.user()?, query, kind, source).await
@@ -1767,18 +1851,7 @@ impl AutomationMutation {
             return Err(ApiError::not_found("library"));
         }
 
-        let config = state.config.current();
-        let lib = config.library(&input.library).ok_or_else(|| ApiError::not_found("library"))?;
-        let kind_ok = match input.kind {
-            crate::automation::media::AddMediaKind::Book => lib.kind == crate::config::LibraryKind::Books,
-            crate::automation::media::AddMediaKind::Music => lib.kind == crate::config::LibraryKind::Music,
-            crate::automation::media::AddMediaKind::Show | crate::automation::media::AddMediaKind::Movie => {
-                lib.kind == crate::config::LibraryKind::Video
-            },
-        };
-        if !kind_ok {
-            return Err(ApiError::bad_request(format!("{} doesn't match this media type", lib.name)));
-        }
+        media_requests::library_for(state, &input.library, input.kind)?;
 
         let grab = Grab {
             release: input.release,
@@ -2207,6 +2280,12 @@ impl AutomationMutation {
 
     async fn create_request(&self, ctx: &Context<'_>, input: NewRequest) -> ApiResult<Request> {
         let id = create_request(ctx.state(), ctx.user()?, input).await?;
+        request(ctx, id).await
+    }
+
+    /// Asks for something Add media offered, to be downloaded once it's approved.
+    async fn request_media(&self, ctx: &Context<'_>, input: NewMediaRequest) -> ApiResult<Request> {
+        let id = media_requests::create(ctx.state(), ctx.user()?, input).await?;
         request(ctx, id).await
     }
 

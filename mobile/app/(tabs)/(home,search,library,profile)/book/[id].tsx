@@ -3,15 +3,15 @@
 // where it was left, what it's about, and the rest of its series.
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { percent } from '@cobia/shared/books'
+import { manyLanguages, percent, related } from '@cobia/shared/books'
 import { language } from '@cobia/shared/format'
 import { useLocalSearchParams } from 'expo-router'
 import { BookOpen, Check, EllipsisVertical, ExternalLink, RefreshCw, Star, Undo2 } from 'lucide-react-native'
 import { useState } from 'react'
 import { Linking, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { type BookCard, BooksQuery, RefreshBook, SetBookFinished, bookQuery, byline, patchReading, volume } from '../../../../src/books'
-import { BigCover, BookTile } from '../../../../src/components/BookTile'
+import { BooksQuery, RefreshBook, SetBookFinished, bookQuery, byline, patchReading, volume } from '../../../../src/books'
+import { BigCover, BookTile, progress } from '../../../../src/components/BookTile'
 import { toast, toastError } from '../../../../src/components/Feedback'
 import { Ambient } from '../../../../src/components/media'
 import { Menu } from '../../../../src/components/Menu'
@@ -20,25 +20,14 @@ import { Row } from '../../../../src/components/Row'
 import { Button, Empty, IconButton, Press, Progress, Spinner } from '../../../../src/components/ui'
 import { Tilt } from '../../../../src/effects/Tilt'
 import { useRead } from '../../../../src/nav'
+import { Previews } from '../../../../src/reader/comic/Previews'
 import { useMe } from '../../../../src/queries'
 import { useApi } from '../../../../src/session'
 import { GUTTER, STACK } from '../../../../src/theme/layout'
 import { useTheme } from '../../../../src/theme/ThemeProvider'
 
-const formats = { EPUB: 'EPUB', FB2: 'FictionBook', TXT: 'Plain text' }
+const formats = { EPUB: 'EPUB', FB2: 'FictionBook', TXT: 'Plain text', CBZ: 'Comic book' }
 const providers: Record<string, string> = { 'apple-books': 'Apple Books', 'open-library': 'Open Library' }
-
-/** The rest of its series, or else more by whoever wrote it. */
-function related(book: BookCard, all: BookCard[]): { title: string; books: BookCard[] } | null {
-  const others = all.filter((b) => b.id !== book.id)
-  if (book.series) {
-    const series = others.filter((b) => b.series === book.series)
-    if (series.length) return { title: `More in ${book.series}`, books: series }
-  }
-  const author = book.authors[0]
-  const by = author ? others.filter((b) => b.authors.includes(author)) : []
-  return by.length ? { title: `More by ${author}`, books: by } : null
-}
 
 export default function BookScreen() {
   const id = Number(useLocalSearchParams<{ id: string }>().id)
@@ -89,14 +78,17 @@ export default function BookScreen() {
 
   const r = book.reading
   const started = !!r && !r.finished && r.position > 0
-  const series = [book.series, volume(book.seriesIndex)].filter(Boolean).join(' · ')
+  const comic = book.format === 'CBZ'
+  const pages = comic ? book.length : book.pages
+  const series = [book.series, volume(book.seriesIndex, book.format)].filter(Boolean).join(' · ')
   const facts = [
     book.year,
     book.chapterCount > 0 && `${book.chapterCount} chapter${book.chapterCount === 1 ? '' : 's'}`,
-    book.pages && `${book.pages} pages`,
+    pages && `${pages} page${pages === 1 ? '' : 's'}`,
     formats[book.format],
   ].filter(Boolean)
   const others = library ? related(book, library) : null
+  const many = !!others && manyLanguages([book, ...others.books])
   const long = (book.description?.length ?? 0) > 400
 
   return (
@@ -147,7 +139,7 @@ export default function BookScreen() {
                   <Progress value={r.progress} tone="ink" />
                 </View>
                 <Text className="font-sans text-xs text-ink-2" style={{ fontVariant: ['tabular-nums'] }}>
-                  {percent(r.position, book.length)}%
+                  {comic ? `Page ${r.position + 1} of ${book.length}` : `${percent(r.position, book.length)}%`}
                 </Text>
               </View>
             )}
@@ -191,6 +183,18 @@ export default function BookScreen() {
             ))}
           </View>
         )}
+        {comic && (
+          <View style={{ marginTop: 16 }}>
+            <Previews book={book} at={started ? r.position : null} />
+          </View>
+        )}
+        {others && (
+          <View style={{ marginTop: comic ? 0 : STACK }}>
+            <Section title={others.title}>
+              <Row data={others.books} width={124} keyOf={(b) => b.id} render={(b) => <BookTile book={b} width={124} label={many && language(b.language) ? [language(b.language), progress(b)].filter(Boolean).join(' · ') : undefined} />} />
+            </Section>
+          </View>
+        )}
         <View style={{ marginTop: 8 }}>
           <Text className="font-sans text-xs leading-5 text-ink-3">
             {[book.publisher, book.published && `Published ${book.published}`, book.language && language(book.language), book.isbn && `ISBN ${book.isbn}`]
@@ -212,13 +216,6 @@ export default function BookScreen() {
             </Press>
           )}
         </View>
-        {others && (
-          <View style={{ marginTop: STACK }}>
-            <Section title={others.title}>
-              <Row data={others.books} width={124} keyOf={(b) => b.id} render={(b) => <BookTile book={b} width={124} />} />
-            </Section>
-          </View>
-        )}
       </Page>
       <Menu
         open={menu}

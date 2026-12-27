@@ -57,16 +57,18 @@ export function ScreenBlurArea(props: ViewProps & { children?: ReactNode }) {
 export type GlassProps = SquircleProps & {
   /** A bar along the screen's edge (tab bar, top bar), tinted with the canvas rather than lifted. */
   bar?: boolean
+  /** Over a comic's pages, which are mostly white whatever the scheme: solid enough to read on. */
+  overPages?: boolean
 }
 
-export function Glass({ bar = false, radius = 16, edge = true, style, children, ...rest }: GlassProps) {
+export function Glass({ bar = false, overPages = false, radius = 16, edge = true, style, children, ...rest }: GlassProps) {
   const { style: name, tokens, material } = useTheme()
   const target = useContext(Target)?.target
   const inside = useContext(Inside)
   const blur = material.glass && target?.current != null && !inside
   const base = bar ? tokens.canvas : tokens.float
   // Same shapes as with the blur, just solid enough to read without it.
-  const fill = !material.glass ? base : blur ? withAlpha(base, bar ? 0.62 : 0.7) : withAlpha(tokens.float, 0.96)
+  const fill = !material.glass ? base : blur ? withAlpha(base, overPages ? 0.86 : bar ? 0.62 : 0.7) : withAlpha(tokens.float, 0.96)
 
   const body = (
     <Squircle radius={bar ? 0 : radius} edge={edge && !bar} style={[{ backgroundColor: blur ? undefined : fill }, style]} {...rest}>

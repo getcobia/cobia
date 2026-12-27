@@ -104,7 +104,9 @@ fn screen(app: &App) -> Element<'_, Message> {
     let in_room = (matches!(route, Route::Together(_)) && app.together.is_some())
         || (matches!(route, Route::Listen(_)) && app.music.room_code.is_some());
     let signed_in = app.session.screen == crate::session::Screen::Ready || in_room;
-    let focus = route.is_focus() || (matches!(route, Route::Read(..)) && app.books.focused) || !signed_in;
+    let focus = route.is_focus()
+        || (matches!(route, Route::Read(..)) && (app.books.focused || app.books.paged()))
+        || !signed_in;
 
     let base: Element<'_, Message> = if !signed_in {
         app.session.view()
@@ -186,7 +188,7 @@ fn chrome<'a>(app: &'a App, base: Element<'a, Message>, focus: bool, look: &Look
                 && player.clipping.is_none()
         })
         .map_or(1.0, |player| if look.reduce_motion { f32::from(player.show_chrome()) } else { player.chrome_alpha() });
-    let hidden = alpha == 0.0;
+    let hidden = alpha == 0.0 || matches!(app.history.current().route, Route::Read(..)) && app.books.bare();
     if !hidden && let Some(pill) = app.chrome.pill(Side::Right, look, alpha) {
         layers.push(
             container(pill.map(Message::Chrome))
@@ -456,9 +458,10 @@ fn page<'a>(app: &'a App, look: &Look) -> Element<'a, Message> {
         let signed_in = app.session.screen == crate::session::Screen::Ready;
         return crate::music::room(&app.music, signed_in, look).map(move |m| Message::Music(generation, m)).boxed();
     }
-    if matches!(app.history.current().route, Route::Book(_) | Route::Read(..)) {
+    if matches!(app.history.current().route, Route::Read(..)) {
         let generation = app.session.generation;
-        return crate::books::view(&app.books, matches!(app.history.current().route, Route::Read(..)), look)
+        let insets = (app.chrome.pill_clearance(Side::Left), app.chrome.pill_clearance(Side::Right));
+        return crate::books::view(&app.books, insets, look)
             .map(move |message| Message::Books(generation, message))
             .boxed();
     }
@@ -491,6 +494,9 @@ fn page<'a>(app: &'a App, look: &Look) -> Element<'a, Message> {
         } else {
             page
         }
+    } else if matches!(route, Route::Read(..) | Route::Watch(..) | Route::Together(_)) {
+        // Left already: what had the whole window doesn't have a page to blur away.
+        space().boxed()
     } else if app.music.owns(route) {
         let generation = app.session.generation;
         let counts = match route {
@@ -499,7 +505,9 @@ fn page<'a>(app: &'a App, look: &Look) -> Element<'a, Message> {
             },
             _ => None,
         };
-        crate::music::page(&app.music, &app.downloads, counts, look).map(move |m| Message::Music(generation, m)).boxed()
+        crate::music::page(&app.music, &app.downloads, counts, clearance(app), look)
+            .map(move |m| Message::Music(generation, m))
+            .boxed()
     } else if let Some(content) = crate::browsing::view(app, route, look) {
         content
     } else {
@@ -582,7 +590,7 @@ fn page<'a>(app: &'a App, look: &Look) -> Element<'a, Message> {
     };
 
     // Headers put their actions in the top-right corner, so they start below the controls there.
-    let clearance = if app.chrome.layout.right.is_empty() { 0.0 } else { PILL_BOTTOM + CONTROLS_GAP - PAGE_PADDING };
+    let clearance = clearance(app);
     let scroll = scrollable(column![space().height(clearance), notices, content])
         .id(SCROLL)
         .direction(iced_widget::scrollable::Direction::Vertical(iced_widget::scrollable::Scrollbar::hidden()))
@@ -598,6 +606,12 @@ fn page<'a>(app: &'a App, look: &Look) -> Element<'a, Message> {
         layers.push(veil(veiled, look));
     }
     iced_widget::Stack::with_children(layers).width(Fill).height(Fill).boxed()
+}
+
+/// The space above a page that keeps its header clear of the window's controls; what glows behind
+/// the page starts above it.
+pub fn clearance(app: &App) -> f32 {
+    if app.chrome.layout.right.is_empty() { 0.0 } else { PILL_BOTTOM + CONTROLS_GAP - PAGE_PADDING }
 }
 
 fn page_title_owned<'a>(title: String, look: &Look) -> Element<'a, Message> {

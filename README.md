@@ -21,6 +21,7 @@ A small self-hosted media server for your shows, movies, music and books.
 ## Features
 
 - Shows, movies, music and books, all from one binary with the web app built in.
+- A reader for comics, manga and webtoons, in every app.
 - Subtitles that look the way they were made to, styled ASS included, wherever you watch.
 - Hardware transcoding with VA-API or NVENC, and the CPU when there's no GPU to use.
 - Watch Together and Listen Together, for movie nights and shared albums with friends.

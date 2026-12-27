@@ -248,11 +248,13 @@ impl<Message> Widget<Message, Theme, Renderer> for Drain<'_, Message> {
 
 /// The web's poster card, including watch progress, fresh content and its caption.
 pub struct Poster<'a> {
-    pub name: &'a str,
+    pub name: std::borrow::Cow<'a, str>,
     pub picture: Option<&'a image::Handle>,
     pub arrived: Option<Instant>,
     pub caption: String,
     pub progress: Option<f32>,
+    /// Pictures peeking out from behind it, the nearest first, as in a stack.
+    pub behind: Vec<Option<&'a image::Handle>>,
     /// The corner label, with the fresh dot in front of it when it's about new things.
     pub corner: Option<(String, bool)>,
 }
@@ -268,7 +270,7 @@ pub fn poster<'a, Message: Clone + 'a>(card: Poster<'a>, on_press: Message, look
     let mut layers = vec![super::tilt::art(card.picture.cloned(), 14.0, 1.5, look).arrived(card.arrived).boxed()];
     if card.picture.is_none() {
         layers.push(
-            container(text(card.name, type_::S15, look.ink_2).font(MEDIUM))
+            container(text(card.name.clone(), type_::S15, look.ink_2).font(MEDIUM))
                 .align_bottom(Length::Fill)
                 .width(Length::Fill)
                 .padding(12)
@@ -324,7 +326,24 @@ pub fn poster<'a, Message: Clone + 'a>(card: Poster<'a>, on_press: Message, look
                 .boxed(),
         );
     }
-    let art = iced_widget::Stack::with_children(layers).width(Length::Fill);
+    let mut art = iced_widget::Stack::with_children(layers).width(Length::Fill).boxed();
+    if !card.behind.is_empty() {
+        let below = card.behind.into_iter().enumerate().rev().map(|(i, picture)| {
+            let n = i as f32 + 1.0;
+            let shade = squircle(space().width(Length::Fill).height(Length::Fill), 14.0, look)
+                .fill(Color::BLACK.scale_alpha(0.1 + 0.2 * n));
+            let cover = super::tilt::art(picture.cloned(), 14.0, 1.5, look).flat().boxed();
+            let place = move |size: Size| {
+                let k = 1.0 - 0.07 * n;
+                Rectangle::new(
+                    iced_core::Point::new(size.width * (1.0 - k) / 2.0, -6.0 * n),
+                    Size::new(size.width * k, size.height * k),
+                )
+            };
+            (iced_widget::Stack::with_children([cover, shade.boxed()]).boxed(), Box::new(place) as _)
+        });
+        art = super::layout::over(art, below.collect());
+    }
     let ink = look.ink;
     pressable(
         column![

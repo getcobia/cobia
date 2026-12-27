@@ -821,9 +821,9 @@ impl Config {
                 return Err(format!("library {name:?} needs a `path`"));
             }
 
-            if !lib.kind.is_video() && (lib.managed || lib.metadata_provider.is_some() || lib.profile.is_some()) {
+            if !lib.kind.is_video() && (lib.metadata_provider.is_some() || lib.profile.is_some()) {
                 return Err(format!(
-                    "library {name:?} is a {} library; `managed`, `metadata-provider` and `profile` are for video",
+                    "library {name:?} is a {} library; `metadata-provider` and `profile` are for video",
                     lib.kind.as_str()
                 ));
             }
@@ -1027,6 +1027,17 @@ mod tests {
     }
 
     #[test]
+    fn any_library_can_be_managed_but_only_video_has_a_provider_and_profile() {
+        let library = |kind: &str, more: &str| {
+            Config::parse(&format!("[[library]]\nname = \"L\"\npath = \"/l\"\nkind = \"{kind}\"\n{more}"))
+        };
+        for kind in ["video", "music", "books"] {
+            assert!(library(kind, "managed = true").unwrap().libraries[0].managed);
+            assert_eq!(library(kind, "metadata-provider = \"tmdb\"").is_ok(), kind == "video");
+        }
+    }
+
+    #[test]
     fn validate_rejects_invalid_or_unsupported_proxy_urls() {
         for url in ["https://proxy.example:8443", "ftp://proxy.example:21", "not a url", "socks5:///no-host"] {
             assert!(config_with_proxy(Some(url)).validate().is_err(), "expected {url:?} to be rejected");
@@ -1080,13 +1091,15 @@ port = 3000
 # path = "~/Music"
 # kind = "music"
 #
-# Books (EPUB, FB2 and plain text) are read from the files themselves, with
-# what's missing looked up on Google Books and Open Library:
+# Books (EPUB, FB2 and plain text, and comics and manga as CBZ) are read from
+# the files themselves, with what's missing looked up on Apple Books and Open
+# Library:
 #
 # [[library]]
 # name = "Novels"
 # path = "~/Books"
 # kind = "books"
+# managed = true   # let Cobia put downloads here
 
 # Downloads (Settings → Downloads and Sources in the UI). Cobia ships
 # with no sources; add the ones you use:

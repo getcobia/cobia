@@ -421,10 +421,7 @@ fn form<'a>(
         {
             continue;
         }
-        if kind == "LibraryInput"
-            && value["kind"] != "VIDEO"
-            && ["metadataProvider", "managed", "profile"].contains(key)
-        {
+        if kind == "LibraryInput" && value["kind"] != "VIDEO" && ["metadataProvider", "profile"].contains(key) {
             continue;
         }
         let path = format!("{path}/{key}");

@@ -25,7 +25,7 @@ mod strip;
 pub mod subtitles;
 pub mod sync;
 pub(crate) mod timeline;
-mod tracks;
+pub mod tracks;
 mod view;
 
 pub use engine::config_file;

@@ -432,6 +432,7 @@ function Browse({ query }: { query: string }) {
   const features = useFeatures()
   const canDownload = !!(me?.permissions.manageShows || me?.permissions.downloads)
   const allowed = !!features && (canDownload || !!me?.permissions.request)
+  const may = canDownload ? 'download' : allowed ? 'request' : null
 
   const { data, error } = useQuery({
     queryKey: ['addMedia', query, kind, source],
@@ -507,11 +508,11 @@ function Browse({ query }: { query: string }) {
               <Empty title="No items returned from your sources">Your configured RSS or Torznab feeds didn't return any releases right now.</Empty>
             ) : (
               <>
-                <MediaLane title="Recommended for you" items={data.recommendations} canDownload={canDownload} showKind onPick={setPicked} />
-                <MediaLane title="Shows" items={data.shows} canDownload={canDownload} onPick={setPicked} />
-                <MediaLane title="Movies" items={data.movies} canDownload={canDownload} onPick={setPicked} />
-                <MediaLane title="Books" items={data.books} canDownload={canDownload} onPick={setPicked} />
-                <MediaLane title="Music" items={data.music} canDownload={canDownload} square onPick={setPicked} />
+                <MediaLane title="Recommended for you" items={data.recommendations} may={may} showKind onPick={setPicked} />
+                <MediaLane title="Shows" items={data.shows} may={may} onPick={setPicked} />
+                <MediaLane title="Movies" items={data.movies} may={may} onPick={setPicked} />
+                <MediaLane title="Books" items={data.books} may={may} onPick={setPicked} />
+                <MediaLane title="Music" items={data.music} may={may} square onPick={setPicked} />
               </>
             ))}
           {data &&
@@ -522,11 +523,11 @@ function Browse({ query }: { query: string }) {
             ) : (
               <View className="flex-row flex-wrap" style={{ gap: GAP, rowGap: 20 }}>
                 {results.map((item) => (
-                  <MediaCard key={item.id} item={item} width={column} canDownload={canDownload} square={kind === 'MUSIC'} showKind={!kind} onPick={() => setPicked(item)} />
+                  <MediaCard key={item.id} item={item} width={column} may={may} square={kind === 'MUSIC'} showKind={!kind} onPick={() => setPicked(item)} />
                 ))}
               </View>
             ))}
-          <MediaSheet item={picked} libraries={data?.libraries ?? []} canDownload={canDownload} onClose={() => setPicked(null)} />
+          <MediaSheet item={picked} libraries={data?.libraries ?? []} may={may} onClose={() => setPicked(null)} />
         </>
       )}
       {!allowed && !query && !recent?.length && (

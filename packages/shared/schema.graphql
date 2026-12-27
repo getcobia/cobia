@@ -61,6 +61,10 @@ type AddMediaItem {
 	similarityScore: Float
 	inLibrary: Boolean!
 	downloading: Boolean!
+	"""
+	Someone asked for it, and it's waiting to be decided.
+	"""
+	requested: Boolean!
 }
 
 enum AddMediaKind {
@@ -252,7 +256,7 @@ type Book {
 	genres: [String!]!
 	format: BookFormat!
 	"""
-	Characters of text, which reading positions count in.
+	Characters of text (or pages, in a comic), which reading positions count in.
 	"""
 	length: Int!
 	chapterCount: Int!
@@ -288,7 +292,8 @@ type Book {
 	"""
 	content: String!
 	"""
-	Where the pictures in `content` are, each at this followed by its `src`.
+	Where the pictures in `content` are, each at this followed by its `src`. A comic's pages can
+	be asked for smaller, `?size=` pixels wide.
 	"""
 	files: String!
 	"""
@@ -306,6 +311,10 @@ enum BookFormat {
 	EPUB
 	FB2
 	TXT
+	"""
+	Comics and manga, whose positions count pages.
+	"""
+	CBZ
 }
 
 type BookShelf {
@@ -1537,7 +1546,8 @@ type Mutation {
 	createAppPassword(name: String!): NewAppPassword!
 	deleteAppPassword(id: Int!): Boolean!
 	"""
-	Where someone is in a book, in characters of its `length`; reaching the end finishes it.
+	Where someone is in a book, in characters (or pages) of its `length`; reaching the end
+	finishes it.
 	`at` is the observation time in Unix milliseconds, defaulting to server time.
 	"""
 	saveReading(id: Int!, position: Int!, at: Int): Book!
@@ -1615,6 +1625,10 @@ type Mutation {
 	dismissRenames(ids: [Int!]!): Boolean!
 	undoFileChanges(batch: String!): UndoReport!
 	createRequest(input: NewRequest!): Request!
+	"""
+	Asks for something Add media offered, to be downloaded once it's approved.
+	"""
+	requestMedia(input: NewMediaRequest!): Request!
 	approveRequest(id: Int!, library: String): Request!
 	declineRequest(id: Int!, note: String): Request!
 	deleteRequest(id: Int!): Int!
@@ -1671,6 +1685,15 @@ input NewListenRoom {
 	position: Float! = 0.0
 	paused: Boolean! = false
 	public: Boolean! = false
+}
+
+input NewMediaRequest {
+	"""
+	The `id` of what Add media offered.
+	"""
+	id: String!
+	library: String!
+	note: String
 }
 
 input NewQuote {
@@ -2194,7 +2217,7 @@ type QuoteRange {
 
 type ReadingState {
 	"""
-	Characters in, of the book's `length`.
+	Characters in (or pages, in a comic), of the book's `length`.
 	"""
 	position: Int!
 	"""
@@ -2285,10 +2308,13 @@ enum Repeat {
 type Request {
 	id: Int!
 	user: User
-	provider: Provider!
+	"""
+	None when it's for a release.
+	"""
+	provider: Provider
 	providerId: String!
 	name: String!
-	kind: TitleKind!
+	kind: AddMediaKind!
 	year: Int
 	poster: String
 	overview: String
@@ -2301,12 +2327,51 @@ type Request {
 	decidedAt: Int
 	have: Int
 	aired: Int
+	"""
+	What to download, when that's what was asked for.
+	"""
+	release: RequestedRelease
+	"""
+	How that's going, once it's approved.
+	"""
+	download: RequestedDownload
+	"""
+	The book it became.
+	"""
+	book: Book
+}
+
+enum RequestProgress {
+	DOWNLOADING
+	"""
+	It's in the library.
+	"""
+	READY
+	FAILED
 }
 
 enum RequestState {
 	PENDING
 	APPROVED
 	DECLINED
+}
+
+type RequestedDownload {
+	state: RequestProgress!
+	"""
+	From 0 to 1.
+	"""
+	progress: Float!
+}
+
+"""
+The release that was asked for.
+"""
+type RequestedRelease {
+	title: String!
+	source: String!
+	size: Int
+	page: String
 }
 
 type RequestsConfig {

@@ -788,7 +788,7 @@ fn segmented_with<'a, Message: Clone + 'a, T: Copy + PartialEq + 'a, L: AsRef<st
             let ink = if on || matches!(status, Status::Hovered | Status::Pressed) {
                 l.ink
             } else if glass {
-                l.ink.scale_alpha(0.78)
+                l.ink.scale_alpha(if l.dark { 0.78 } else { 0.62 })
             } else {
                 l.ink_2
             };

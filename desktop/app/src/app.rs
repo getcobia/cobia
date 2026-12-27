@@ -255,7 +255,13 @@ impl App {
             if !matches!(self.history.current().route, Route::Listen(_)) || self.music.room_code.is_none() {
                 self.music.follow(self.session.generation, &self.history.current().route, &api, music_library, effects);
             }
+            self.books.fullscreen = self.chrome.fullscreen;
             self.books.follow(self.session.generation, &self.history.current().route, &api, effects);
+            if matches!(self.history.current().route, Route::Book(_))
+                && let Some(book) = &self.books.detail
+            {
+                self.browsing.want_books(&book.card.library, &api, effects);
+            }
             self.books.can_quote = self.browsing.viewer().is_some_and(|v| v.permissions.clip)
                 && self
                     .browsing

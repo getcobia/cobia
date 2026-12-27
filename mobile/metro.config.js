@@ -18,9 +18,10 @@ const own = /^react(-dom)?(\/|$)/
 // Transitive expo-router packages for native tabs/toolbars that Cobia never renders
 // (pulling in @expo/ui's JS wrappers and the ~1 MB Material Symbols font).
 const unused = /^(@expo\/ui|expo-symbols)(\/|$)/
+const stub = path.join(__dirname, 'scripts/unused.js')
 const app = path.join(__dirname, 'package.json')
 config.resolver.resolveRequest = (context, name, platform) => {
-  if (unused.test(name)) return { type: 'empty' }
+  if (unused.test(name)) return { type: 'sourceFile', filePath: stub }
   return context.resolveRequest(own.test(name) ? { ...context, originModulePath: app } : context, name, platform)
 }
 

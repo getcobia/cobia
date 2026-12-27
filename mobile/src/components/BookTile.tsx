@@ -53,7 +53,7 @@ export function progress(book: BookCard): string | null {
 
 /** What's under a book's cover: how far in, or which in its series. */
 export function caption(book: BookCard): string {
-  return progress(book) ?? ([volume(book.seriesIndex), byline(book.authors)].filter(Boolean).join(' · ') || 'Not started')
+  return progress(book) ?? ([volume(book.seriesIndex, book.format), byline(book.authors)].filter(Boolean).join(' · ') || 'Not started')
 }
 
 export type SeriesShelf = Extract<Shelf<BookCard>, { kind: 'series' }>
@@ -61,7 +61,7 @@ export type SeriesShelf = Extract<Shelf<BookCard>, { kind: 'series' }>
 /** What's under a series' covers: the book it's at, or how much of it's been read. */
 export function seriesCaption(s: SeriesShelf): string {
   const r = s.current.reading
-  if (r && !r.finished && r.position > 0) return [volume(s.current.seriesIndex), progress(s.current)].filter(Boolean).join(' · ')
+  if (r && !r.finished && r.position > 0) return [volume(s.current.seriesIndex, s.current.format), progress(s.current)].filter(Boolean).join(' · ')
   const count = `${s.books.length} books`
   if (s.read === s.books.length) return `${count} · Read`
   if (s.read > 0) return `${count} · ${s.read} read`

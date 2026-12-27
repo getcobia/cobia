@@ -58,9 +58,23 @@ pub struct Block {
     pub src: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alt: Option<String>,
+    /// A picture's size in pixels, when it's known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub w: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub h: Option<u32>,
 }
 
 impl Block {
+    fn new(k: Kind) -> Self {
+        Self { k, at: 0, s: Vec::new(), l: 0, c: false, src: None, alt: None, w: None, h: None }
+    }
+
+    /// A comic's page, which counts as one character does.
+    pub fn page(at: u64, src: String, size: Option<(u32, u32)>) -> Self {
+        Self { at, c: true, src: Some(src), w: size.map(|s| s.0), h: size.map(|s| s.1), ..Self::new(Kind::Img) }
+    }
+
     pub fn len(&self) -> u64 {
         match self.k {
             Kind::Img => 1,
@@ -83,10 +97,13 @@ pub struct Chapter {
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Document {
-    /// Characters in all, which positions count up to.
+    /// Characters in all (or pages, in a comic), which positions count up to.
     pub length: u64,
     pub chapters: Vec<Chapter>,
     pub blocks: Vec<Block>,
+    /// Pages drawn to be scrolled through as one long strip, as webtoons are.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub strip: bool,
     /// Link destinations continue numbering after the main blocks, one file at a time.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub supplements: Vec<Vec<Block>>,
@@ -332,20 +349,20 @@ impl Builder {
             self.headings.push((out.iter().map(|s| s.t.as_str()).collect(), index));
         }
 
-        self.add(Block { k: shape.kind, at: 0, s: out, l: shape.level, c: shape.centered, src: None, alt: None });
+        self.add(Block { s: out, l: shape.level, c: shape.centered, ..Block::new(shape.kind) });
     }
 
     pub fn image(&mut self, src: String, alt: Option<String>, shape: Shape) {
         self.flush(shape);
         let alt = alt.map(|a| a.trim().to_string()).filter(|a| !a.is_empty());
-        self.add(Block { k: Kind::Img, at: 0, s: Vec::new(), l: 0, c: true, src: Some(src), alt });
+        self.add(Block { c: true, src: Some(src), alt, ..Block::new(Kind::Img) });
     }
 
     pub fn rule(&mut self, shape: Shape) {
         self.flush(shape);
 
         if self.doc.blocks.last().is_some_and(|b| b.k != Kind::Hr) {
-            self.add(Block { k: Kind::Hr, at: 0, s: Vec::new(), l: 0, c: false, src: None, alt: None });
+            self.add(Block::new(Kind::Hr));
         }
     }
 
