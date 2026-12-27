@@ -161,7 +161,7 @@ function LibraryForm({ library, onDone }: { library: ConfigLibrary | null; onDon
     path,
     kind,
     metadataProvider: video ? provider || null : null,
-    managed: video ? managed : false,
+    managed,
     profile: video ? profile || null : null,
     downloadPath: downloadPath.trim() || null,
   }
@@ -222,24 +222,26 @@ function LibraryForm({ library, onDone }: { library: ConfigLibrary | null; onDon
             <Select title="Metadata provider" value={provider} options={providers} onChange={setProvider} />
           </Field>
         )}
-        {settings?.downloads && video && (
+        {settings?.downloads && (
           <>
             <FormRow label="Managed" hint="Off = read-only">
               <Toggle label="Managed" value={managed} onChange={setManaged} />
             </FormRow>
             {managed && (
               <>
-                <Field label="Quality profile">
-                  <Select
-                    title="Quality profile"
-                    value={profile}
-                    options={[
-                      { value: '', label: settings.profiles[0]?.name ? `First profile (${settings.profiles[0].name})` : 'Built-in' },
-                      ...settings.profiles.map((p) => ({ value: p.name, label: p.name })),
-                    ]}
-                    onChange={setProfile}
-                  />
-                </Field>
+                {video && (
+                  <Field label="Quality profile">
+                    <Select
+                      title="Quality profile"
+                      value={profile}
+                      options={[
+                        { value: '', label: settings.profiles[0]?.name ? `First profile (${settings.profiles[0].name})` : 'Built-in' },
+                        ...settings.profiles.map((p) => ({ value: p.name, label: p.name })),
+                      ]}
+                      onChange={setProfile}
+                    />
+                  </Field>
+                )}
                 <Field label="Download folder">
                   <Input value={downloadPath} onChangeText={setDownloadPath} placeholder="Global download folder" autoCapitalize="none" />
                 </Field>

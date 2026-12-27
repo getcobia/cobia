@@ -11,7 +11,7 @@ import { Image } from 'expo-image'
 import { type Href, useRouter } from 'expo-router'
 import { ArrowLeft, BookOpen, LayoutGrid, List, RotateCcw, SlidersHorizontal } from 'lucide-react-native'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { AppState, Pressable, ScrollView, Text, View } from 'react-native'
 import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { setImmersive, setOrientation } from '../../../modules/player'
@@ -25,7 +25,6 @@ import { resolve } from '../../lib/address'
 import { authHeaders } from '../../lib/graphql'
 import { useApi, useConnection } from '../../session'
 import { useTheme } from '../../theme/ThemeProvider'
-import { withAlpha } from '../../theme/materials'
 import { type Drag, Grid, Peek, Scrubber, Settings } from './Controls'
 import { Pager } from './Pager'
 import { useComicPrefs } from './prefs'
@@ -34,7 +33,8 @@ import { Strip, type StripHandle } from './Strip'
 const SETTLE = Easing.bezier(0.16, 1, 0.3, 1)
 const BACKDROPS = { theme: undefined, black: '#000000', white: '#ffffff' }
 
-export function ComicReader({ book, doc }: { book: BookDetail; doc: BookDocument }) {
+/** `from`, a page counted from 1, opens it there rather than where it was left. */
+export function ComicReader({ book, doc, from }: { book: BookDetail; doc: BookDocument; from?: number }) {
   const api = useApi()
   const qc = useQueryClient()
   const router = useRouter()
@@ -44,12 +44,12 @@ export function ComicReader({ book, doc }: { book: BookDetail; doc: BookDocument
   const [size, setSize] = useState({ w: 0, h: 0 })
   const wide = size.w >= 600 && size.w > size.h * 1.15
   const pages = useMemo(() => pagesOf(doc), [doc])
-  const { prefs, look, change, restyle } = useComicPrefs(book, doc, pages, wide)
+  const { prefs, look, change, restyle } = useComicPrefs(book, doc)
   const strip = prefs.layout === 'strip'
   const rtl = prefs.rtl && !strip
   const views = useMemo(() => viewsOf(pages, prefs), [pages, prefs])
-  const start = useRef(book.reading && !book.reading.finished ? pageAt(book.reading.position, pages.length) : 0)
-  const [page, setPage] = useState(start.current)
+  const left = useRef(book.reading && !book.reading.finished ? pageAt(book.reading.position, pages.length) : 0)
+  const [page, setPage] = useState(() => (from ? pageAt(from - 1, pages.length) : left.current))
   // Past the last page, or (in a strip) at the bottom of it.
   const [ended, setEnded] = useState(false)
   const view = viewOf(views, page)
@@ -72,7 +72,7 @@ export function ComicReader({ book, doc }: { book: BookDetail; doc: BookDocument
       }),
     [api, book.id, qc],
   )
-  useEffect(() => saver.known(start.current), [saver])
+  useEffect(() => saver.known(left.current), [saver])
   const position = strip ? (ended ? doc.length : page) : positionAt(views, view, doc.length)
   useEffect(() => saver.update(position), [saver, position])
   useEffect(() => {
@@ -190,8 +190,6 @@ export function ComicReader({ book, doc }: { book: BookDetail; doc: BookDocument
 
       {drag && <Peek drag={drag} pages={pages} views={views} chapters={doc.chapters} url={url} rtl={rtl} room={size.w} bottom={insets.bottom + 68} />}
 
-      {rtl && <Hint top={insets.top + 76} />}
-
       <Sheet open={sheet === 'settings'} onClose={() => setSheet(null)}>
         <ScrollView style={{ maxHeight: size.h * 0.8 }} showsVerticalScrollIndicator={false}>
           <Settings prefs={prefs} look={look} wide={wide} onPrefs={change} onLook={restyle} />
@@ -266,49 +264,24 @@ function Bar({ shown, edge, inset, sides, children }: { shown: boolean; edge: 't
   )
 }
 
-/** Says which way it reads when that isn't the usual one, as it's opened. */
-function Hint({ top }: { top: number }) {
-  const { tokens } = useTheme()
-  const [gone, setGone] = useState(false)
-  const on = useSharedValue(1)
-  useEffect(() => {
-    const fade = setTimeout(() => (on.value = withTiming(0, { duration: 500 })), 2700)
-    const drop = setTimeout(() => setGone(true), 3300)
-    return () => {
-      clearTimeout(fade)
-      clearTimeout(drop)
-    }
-  }, [on])
-  const style = useAnimatedStyle(() => ({ opacity: on.value }))
-  if (gone) return null
-  return (
-    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { top, alignItems: 'center' }, style]}>
-      <View className="flex-row items-center gap-2 rounded-full px-3.5 py-1.5" style={{ backgroundColor: withAlpha(tokens.float, 0.94) }}>
-        <ArrowLeft size={14} color={tokens['ink-2']} />
-        <Text className="font-sans text-xs text-ink-2">Reads right to left</Text>
-      </View>
-    </Animated.View>
-  )
-}
-
 /** What comes after the last page: the next in the series, when there's one. */
 function End({ book, next, onAgain }: { book: BookDetail; next: BookCard | null; onAgain: () => void }) {
   const router = useRouter()
   const { tokens } = useTheme()
   const shown = next ?? book
   return (
-    <View style={{ width: 340, maxWidth: '90%' }}>
+    <View style={{ width: 400, maxWidth: '92%' }}>
       <Panel radius={20} className="p-5">
         <View className="flex-row items-center gap-4">
-          <Squircle radius={8} edge className="bg-raised" style={{ width: 88, aspectRatio: 2 / 3 }}>
-            <BookCover book={shown} width={88} />
+          <Squircle radius={8} edge className="bg-raised" style={{ width: 120, aspectRatio: 2 / 3 }}>
+            <BookCover book={shown} width={120} />
           </Squircle>
           <View className="flex-1">
-            <Text className="font-sans text-xs text-ink-3">{next ? 'Up next' : 'The end'}</Text>
-            <Text className="font-sans mt-1 text-[15px] font-medium text-ink" numberOfLines={3}>
+            <Text className="font-sans text-sm text-ink-3">{next ? 'Up next' : 'The end'}</Text>
+            <Text className="font-sans mt-1.5 text-lg font-semibold text-ink" numberOfLines={4}>
               {shown.title}
             </Text>
-            {next && <Text className="font-sans mt-1 text-xs text-ink-3">{next.length} pages</Text>}
+            {next && <Text className="font-sans mt-1.5 text-sm text-ink-3">{next.length} pages</Text>}
           </View>
         </View>
         <View className="mt-5 gap-2">

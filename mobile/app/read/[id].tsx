@@ -13,7 +13,7 @@ import { useApi } from '../../src/session'
 
 export default function Read() {
   const router = useRouter()
-  const params = useLocalSearchParams<{ id: string; quote?: string }>()
+  const params = useLocalSearchParams<{ id: string; quote?: string; page?: string }>()
   const id = Number(params.id)
   const api = useApi()
   const { data: book, error, refetch, isFetchedAfterMount } = useQuery({ ...bookQuery(api, id), refetchOnMount: 'always' })
@@ -39,6 +39,6 @@ export default function Read() {
         <Spinner size="large" />
       </View>
     )
-  if (book.format === 'CBZ') return <ComicReader key={book.id} book={book} doc={content.data} />
+  if (book.format === 'CBZ') return <ComicReader key={book.id} book={book} doc={content.data} from={params.page ? Number(params.page) : undefined} />
   return <Reader key={book.id} book={book} doc={content.data} quote={params.quote ? Number(params.quote) : undefined} />
 }

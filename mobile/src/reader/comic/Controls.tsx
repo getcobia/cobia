@@ -17,7 +17,7 @@ import { useTheme } from '../../theme/ThemeProvider'
 import { withAlpha } from '../../theme/materials'
 import type { ComicLook } from './prefs'
 
-const thumb = (url: string, width: number) => smallPage(url, width * Math.min(PixelRatio.get(), 2))
+export const thumb = (url: string, width: number) => smallPage(url, width * Math.min(PixelRatio.get(), 2))
 /** The view a finger on the scrubber is at, and where on the screen the finger is. */
 export type Drag = { view: number; x: number }
 

@@ -112,7 +112,7 @@ export function useWatch() {
 export function useRead() {
   const router = useRouter()
   const leave = useLeave()
-  return useCallback((id: number) => leave(() => router.push(`/read/${id}` as Href)), [router, leave])
+  return useCallback((id: number, page?: number) => leave(() => router.push(`/read/${id}${page ? `?page=${page}` : ''}` as Href)), [router, leave])
 }
 
 /** Follows a server link (a notification's) wherever it leads in the app. */
