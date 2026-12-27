@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
+import { ComicReader } from '../books/comic/Comic'
 import { Reader } from '../books/Reader'
 import { bookQuery, contentQuery } from '../books/api'
 import { Empty, Page } from '../components/Page'
@@ -31,5 +32,6 @@ function ReadPage() {
     )
   }
   if (!book) return <Page><Empty title="This book isn't here anymore" /></Page>
+  if (book.format === 'CBZ') return <ComicReader key={book.id} book={book} />
   return <Reader key={book.id} book={book} quote={quote} />
 }

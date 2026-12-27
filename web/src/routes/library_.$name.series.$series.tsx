@@ -40,7 +40,7 @@ function SeriesPage() {
   const started = !!r && !r.finished && r.position > 0
   const read = books.filter((b) => b.reading?.finished).length
   const authors = [...new Set(books.flatMap((b) => b.authors))]
-  const which = volume(current.seriesIndex)
+  const which = volume(current.seriesIndex, current.format)
   // The text is most of the wait to start reading: fetched when someone's about to.
   const prefetch = async () => {
     try {
@@ -84,7 +84,7 @@ function SeriesPage() {
         <Section title="Books">
           <BookGrid>
             {books.map((b) => (
-              <BookTile key={b.id} book={b} name={volume(b.seriesIndex) ?? b.title} label={progress(b) ?? 'Not started'} />
+              <BookTile key={b.id} book={b} name={volume(b.seriesIndex, b.format) ?? b.title} label={progress(b) ?? 'Not started'} />
             ))}
           </BookGrid>
         </Section>

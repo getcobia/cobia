@@ -1021,6 +1021,17 @@ const SHORTCUTS: { group: string; keys: [string, string][] }[] = [
       ['0–9', 'Jump to 0–90%'],
     ],
   },
+  {
+    group: 'Reading',
+    keys: [
+      ['F', 'Focus, or full screen in comics'],
+      ['+  -', 'Larger or smaller text, or zoom in comics'],
+      ['←  →', 'Turn the page of a comic'],
+      ['Space', 'Further down, then the next page'],
+      ['Home  End', 'First or last page'],
+      ['P', 'All the pages of a comic'],
+    ],
+  },
 ]
 
 export function Shortcuts({ onClose }: { onClose: () => void }) {

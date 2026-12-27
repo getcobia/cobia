@@ -15,6 +15,8 @@ function makeBook(overrides: Partial<BookCard> & { id: number; title: string }):
     authors: ['Author'],
     series: 'Chronicles',
     seriesIndex: null,
+    format: 'EPUB',
+    length: 100,
     year: null,
     cover: null,
     coverTint: null,
@@ -34,6 +36,13 @@ test('volume formats integers, half volumes, and distinct fractional volumes wit
   expect(volume(1.21)).toBe('Book 1.21')
   expect(volume(1.24)).toBe('Book 1.24')
   expect(volume(1.05)).toBe('Book 1.05')
+  expect(volume(1.05, 'EPUB')).toBe('Book 1.05')
+})
+
+test('a comic is numbered without saying whether it is a volume, an issue or a chapter', () => {
+  expect(volume(7, 'CBZ')).toBe('#7')
+  expect(volume(12.5, 'CBZ')).toBe('#12.5')
+  expect(volume(null, 'CBZ')).toBeNull()
 })
 
 test('series page renders distinct labels for fractional volumes in the same tenth', async () => {
