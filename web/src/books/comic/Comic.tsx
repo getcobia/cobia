@@ -8,13 +8,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { ChevronLeft, LayoutGrid, Maximize, Minimize } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { type BookDocument, chapterAt, createProgressSaver, fileUrl, nextInSeries } from '@cobia/shared/books'
+import { type BookDocument, chapterAt, createProgressSaver, editionsOf, fileUrl, nextInSeries } from '@cobia/shared/books'
 import { type ComicPage, pageAt, pageLabel, pagesOf, positionAt, viewOf, viewsOf } from '@cobia/shared/comics'
 import { Link } from '../../components/Link'
 import { Empty, Page } from '../../components/Page'
 import { Button, IconButton, Spinner } from '../../components/ui'
 import { request } from '../../lib/api'
-import { type BookDetail, BooksQuery, SaveReading, contentQuery, patchReading } from '../api'
+import { type BookCard, type BookDetail, BooksQuery, SaveReading, contentQuery, patchReading } from '../api'
 import { Contents } from '../Contents'
 import { setFocus } from '../focus'
 import { Dock, Settings } from './Controls'
@@ -112,7 +112,8 @@ function Comic({ book, doc, from }: { book: BookDetail; doc: BookDocument; from?
     queryFn: async () => (await request(BooksQuery, { library: book.library })).books,
     enabled: !!book.series,
   })
-  const next = library ? nextInSeries(book, library) : null
+  const next = library ? nextInSeries<BookCard>(book, library) : null
+  const editions = library ? editionsOf<BookCard>(book, library) : []
 
   const goToPage = useCallback(
     (p: number) => {
@@ -130,6 +131,9 @@ function Comic({ book, doc, from }: { book: BookDetail; doc: BookDocument; from?
     },
     [views, strip, goToPage],
   )
+  const toEdition = (id: number) => {
+    if (id !== book.id) void navigate({ to: '/read/$id', params: { id: String(id) }, search: { page: page + 1 }, replace: true })
+  }
   const forward = useCallback(() => go(at + 1), [go, at])
   const back = useCallback(() => go(at - 1), [go, at])
 
@@ -273,7 +277,7 @@ function Comic({ book, doc, from }: { book: BookDetail; doc: BookDocument; from?
           <IconButton label="Pages (P)" onClick={() => setGrid(true)}>
             <LayoutGrid className="size-4.5" />
           </IconButton>
-          <Settings prefs={prefs} look={look} onPrefs={change} onLook={restyle} onOpenChange={setOpen} />
+          <Settings prefs={prefs} look={look} editions={editions} current={book.id} onEdition={toEdition} onPrefs={change} onLook={restyle} onOpenChange={setOpen} />
           <IconButton label={fullscreen ? 'Leave full screen (F)' : 'Full screen (F)'} onClick={toggleFullscreen} className="max-sm:hidden">
             {fullscreen ? <Minimize className="size-4.5" /> : <Maximize className="size-4.5" />}
           </IconButton>

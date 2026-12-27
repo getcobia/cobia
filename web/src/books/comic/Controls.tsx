@@ -5,8 +5,10 @@ import { ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react'
 import { type CSSProperties, type ReactNode, useRef, useState } from 'react'
 import { type Chapter, chapterAt } from '@cobia/shared/books'
 import { type ComicPage, type ComicPrefs, alongOf, aspectOf, pageLabel, smallPage, viewAlong, viewOf } from '@cobia/shared/comics'
-import { IconButton, Panel, Popover, Segmented, Toggle } from '../../components/ui'
+import { language } from '@cobia/shared/format'
+import { IconButton, Panel, Popover, Segmented, Select, Toggle } from '../../components/ui'
 import type { ComicLook } from './prefs'
+import type { BookCard } from '../api'
 
 /** A page `width` CSS pixels wide, for where it's shown small. */
 export const thumb = (url: string, width: number) => smallPage(url, width * Math.min(devicePixelRatio || 1, 2))
@@ -117,12 +119,19 @@ function Setting({ label, children }: { label: string; children: ReactNode }) {
 export function Settings({
   prefs,
   look,
+  editions,
+  current,
   onPrefs,
   onLook,
+  onEdition,
   onOpenChange,
 }: {
   prefs: ComicPrefs
   look: ComicLook
+  /** It in each language there is, when there's more than one, and which this is. */
+  editions: BookCard[]
+  current: number
+  onEdition: (id: number) => void
   onPrefs: (by: Partial<ComicPrefs>) => void
   onLook: (by: Partial<ComicLook>) => void
   onOpenChange: (open: boolean) => void
@@ -140,6 +149,11 @@ export function Settings({
     >
       {() => (
         <Panel className="over-pages max-h-[75dvh] w-76 max-w-[calc(100vw-1.5rem)] space-y-3 overflow-y-auto p-3 text-sm">
+          {editions.length > 1 && (
+            <Setting label="Language">
+              <Select value={String(current)} options={editions.map((b) => ({ value: String(b.id), label: language(b.language) ?? 'Unknown' }))} onChange={(id) => onEdition(Number(id))} />
+            </Setting>
+          )}
           <Setting label="Layout">
             <Segmented
               fill

@@ -2,7 +2,7 @@
 
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { Check, Clock, Download, ExternalLink } from 'lucide-react'
+import { Check, Clock, Download, ExternalLink, Send } from 'lucide-react'
 import { useState } from 'react'
 import { graphql } from '../gql'
 import type { AddMediaKind, LibraryKind } from '../gql/graphql'
@@ -13,7 +13,7 @@ import { Img } from './Img'
 import { Section } from './Page'
 import { Row } from './Row'
 import { Squircle } from './Squircle'
-import { Button, Dialog, Field, HoverCard, Select } from './ui'
+import { Button, Dialog, Field, HoverCard, Input, Select } from './ui'
 
 export interface MediaLibraryOption {
   name: string
@@ -43,13 +43,26 @@ export interface MediaDiscoveryItem {
   because?: string | null
   inLibrary: boolean
   downloading: boolean
+  requested: boolean
 }
+
+/** What someone may do with what they find: download it, or ask for it. */
+export type MediaAction = 'download' | 'request' | null
 
 const AddMediaDownloadMutation = graphql(`
   mutation AddMediaDownload($input: AddMediaDownloadInput!) {
     addMediaDownload(input: $input) {
       id
       name
+    }
+  }
+`)
+
+const RequestMediaMutation = graphql(`
+  mutation RequestMedia($input: NewMediaRequest!) {
+    requestMedia(input: $input) {
+      id
+      state
     }
   }
 `)
@@ -101,13 +114,13 @@ function MediaCover({ item }: { item: MediaDiscoveryItem }) {
 
 export function AddMediaCard({
   item,
-  canDownload,
+  may,
   square = false,
   showKind = false,
   onPick,
 }: {
   item: MediaDiscoveryItem
-  canDownload: boolean
+  may: MediaAction
   square?: boolean
   showKind?: boolean
   onPick: () => void
@@ -119,7 +132,9 @@ export function AddMediaCard({
     ? { label: 'In your library', icon: <Check className="size-3.5" /> }
     : item.downloading
       ? { label: 'Downloading', icon: <Clock className="size-3.5" /> }
-      : null
+      : item.requested
+        ? { label: 'Requested', icon: <Clock className="size-3.5" /> }
+        : null
 
   const caption = item.because
     ? `Like ${item.because}`
@@ -128,7 +143,7 @@ export function AddMediaCard({
       : [item.subtitle || item.format || item.source, size].filter(Boolean).join(' · ')
 
   return (
-    <HoverCard content={<MediaHoverDetails item={item} canDownload={canDownload} />} className="min-w-0 self-start">
+    <HoverCard content={<MediaHoverDetails item={item} may={may} />} className="min-w-0 self-start">
       <button
         type="button"
         onClick={onPick}
@@ -140,10 +155,10 @@ export function AddMediaCard({
             <MediaCover item={item} />
             <div className="glare" />
             <div className="absolute inset-x-2 bottom-2 flex justify-center opacity-0 transition-opacity group-hover:opacity-100">
-              {!status && canDownload && (
+              {!status && may && (
                 <span className="flex h-8 items-center gap-1.5 rounded-full bg-ink px-3.5 text-[13px] font-medium text-canvas">
-                  <Download className="size-3.5" />
-                  Download
+                  {may === 'download' ? <Download className="size-3.5" /> : <Send className="size-3.5" />}
+                  {may === 'download' ? 'Download' : 'Request'}
                 </span>
               )}
             </div>
@@ -161,16 +176,18 @@ export function AddMediaCard({
   )
 }
 
-function MediaHoverDetails({ item, canDownload }: { item: MediaDiscoveryItem; canDownload: boolean }) {
+function MediaHoverDetails({ item, may }: { item: MediaDiscoveryItem; may: MediaAction }) {
   const meta = MEDIA_KIND_META[item.kind]
   const size = formatBytes(item.size)
   const hint = item.inLibrary
     ? 'In your library'
     : item.downloading
       ? 'Downloading'
-      : canDownload
-        ? 'Click to download'
-        : null
+      : item.requested
+        ? 'Requested'
+        : may
+          ? `Click to ${may}`
+          : null
 
   return (
     <>
@@ -202,14 +219,14 @@ function MediaHoverDetails({ item, canDownload }: { item: MediaDiscoveryItem; ca
 export function AddMediaLane({
   title,
   items,
-  canDownload,
+  may,
   square = false,
   showKind = false,
   onPick,
 }: {
   title: string
   items: MediaDiscoveryItem[]
-  canDownload: boolean
+  may: MediaAction
   square?: boolean
   showKind?: boolean
   onPick: (item: MediaDiscoveryItem) => void
@@ -222,7 +239,7 @@ export function AddMediaLane({
           <div key={item.id} className={`${square ? 'w-40' : 'w-38'} shrink-0 snap-start`}>
             <AddMediaCard
               item={item}
-              canDownload={canDownload}
+              may={may}
               square={square}
               showKind={showKind}
               onPick={() => onPick(item)}
@@ -237,23 +254,39 @@ export function AddMediaLane({
 export function AddMediaDialog({
   item,
   libraries,
-  canDownload,
+  may,
   onClose,
 }: {
   item: MediaDiscoveryItem
   libraries: MediaLibraryOption[]
-  canDownload: boolean
+  may: MediaAction
   onClose: () => void
 }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const meta = MEDIA_KIND_META[item.kind]
-  const matching = libraries.filter((l) => l.kind === meta.libraryKind)
+  const asking = may === 'request'
+  const matching = libraries.filter((l) => l.kind === meta.libraryKind && (l.managed || !asking))
   const managedFirst = [...matching].sort((a, b) => Number(b.managed) - Number(a.managed))
   const [library, setLibrary] = useState(managedFirst[0]?.name ?? '')
   const selectedLib = matching.find((l) => l.name === library)
   const size = formatBytes(item.size)
+  const [note, setNote] = useState('')
 
+  const ask = useMutation({
+    mutationFn: () => request(RequestMediaMutation, { input: { id: item.id, library, note: note.trim() || null } }),
+    onSuccess: ({ requestMedia: made }) => {
+      void qc.invalidateQueries({ queryKey: ['addMedia'] })
+      void qc.invalidateQueries({ queryKey: ['requests'] })
+      onClose()
+      toast({
+        title: made.state === 'APPROVED' ? `Downloading ${item.title}` : `Requested ${item.title}`,
+        image: item.poster ?? undefined,
+        tone: 'ok',
+        action: { label: 'See requests', run: () => void navigate({ to: '/requests' }) },
+      })
+    },
+  })
   const download = useMutation({
     mutationFn: () =>
       request(AddMediaDownloadMutation, {
@@ -331,7 +364,7 @@ export function AddMediaDialog({
           </p>
         </div>
 
-        {canDownload && matching.length > 0 && (
+        {may && matching.length > 0 && (!asking || matching.length > 1) && (
           <>
             <Field label="Library">
               <Select
@@ -348,20 +381,34 @@ export function AddMediaDialog({
           </>
         )}
 
-        {canDownload && matching.length === 0 && (
+        {asking && matching.length > 0 && !item.requested && (
+          <Field label="A note for the admin (optional)">
+            <Input value={note} onChange={(e) => setNote(e.target.value)} />
+          </Field>
+        )}
+
+        {may && matching.length === 0 && (
           <p className="text-sm text-ink-2">
-            No {meta.label.toLowerCase()} library exists yet. Add one in Settings → Libraries first.
+            {asking
+              ? `There's no ${meta.label.toLowerCase()} library things can be downloaded into yet.`
+              : `No ${meta.label.toLowerCase()} library exists yet. Add one in Settings → Libraries first.`}
           </p>
         )}
 
-        {download.error && <p className="text-sm text-danger">{(download.error as Error).message}</p>}
+        {(download.error ?? ask.error) && <p className="text-sm text-danger">{((download.error ?? ask.error) as Error).message}</p>}
       </div>
 
       <div className="mt-6 flex justify-end gap-2">
         <Button variant="plain" onClick={onClose}>
           Cancel
         </Button>
-        {canDownload && (
+        {asking && (
+          <Button variant="primary" disabled={!library || ask.isPending || item.requested || item.downloading} onClick={() => ask.mutate()}>
+            <Send className="size-4" />
+            {item.requested ? 'Requested' : item.downloading ? 'Downloading' : ask.isPending ? 'Asking…' : 'Request'}
+          </Button>
+        )}
+        {may === 'download' && (
           <Button
             variant="primary"
             disabled={!library || download.isPending || item.downloading}

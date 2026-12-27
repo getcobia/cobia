@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { Check, CircleAlert, Plus, RotateCcw, X } from 'lucide-react'
+import { MEDIA_KIND_META, formatBytes } from '../components/AddMedia'
 import { Avatar } from '../components/Avatar'
 import { toast, toastError } from '../components/feedback'
 import { Empty, Page, PageTitle, Section } from '../components/Page'
@@ -40,6 +41,18 @@ const RequestsQueryDoc = graphql(`
       createdAt
       have
       aired
+      release {
+        title
+        source
+        size
+      }
+      download {
+        state
+        progress
+      }
+      book {
+        id
+      }
     }
   }
 `)
@@ -173,7 +186,8 @@ function RequestRow({ r }: { r: MediaRequest }) {
   const decline = useMutation({ mutationFn: () => request(Decline, { id: r.id }), onSuccess: done, onError: toastError })
   const cancel = useMutation({ mutationFn: () => request(Delete, { id: r.id }), onSuccess: done, onError: toastError })
   const progress = r.aired ? (r.have ?? 0) / r.aired : null
-  const movie = r.kind === 'MOVIE'
+  const kind = r.kind === 'SHOW' ? null : MEDIA_KIND_META[r.kind].label
+  const ready = r.download ? r.download.state === 'READY' : r.kind === 'MOVIE' && !!r.title
   const error = (approve.error ?? decline.error ?? cancel.error) as Error | null
   return (
     <Squircle radius={16} edge className="flex gap-4 bg-raised p-3">
@@ -186,12 +200,16 @@ function RequestRow({ r }: { r: MediaRequest }) {
             <Link to="/title/$id" params={{ id: String(r.title.id) }} className="truncate text-sm font-medium hover:underline">
               {r.name}
             </Link>
+          ) : r.book ? (
+            <Link to="/book/$id" params={{ id: String(r.book.id) }} className="truncate text-sm font-medium hover:underline">
+              {r.name}
+            </Link>
           ) : (
             <span className="truncate text-sm font-medium">{r.name}</span>
           )}
-          {(movie || r.year) && <span className="text-xs text-ink-3">{[movie && 'Movie', r.year].filter(Boolean).join(' · ')}</span>}
+          {(kind || r.year) && <span className="text-xs text-ink-3">{[kind, r.year].filter(Boolean).join(' · ')}</span>}
           <Badge tone={r.state === 'APPROVED' ? 'ok' : r.state === 'DECLINED' ? 'danger' : 'warn'}>
-            {r.state === 'APPROVED' ? movie && r.title ? 'Available' : 'Approved' : r.state === 'DECLINED' ? 'Declined' : 'Pending'}
+            {r.state === 'APPROVED' ? ready ? 'Available' : 'Approved' : r.state === 'DECLINED' ? 'Declined' : 'Pending'}
           </Badge>
         </div>
         <p className="mt-0.5 flex items-center gap-1.5 text-xs text-ink-3">
@@ -200,6 +218,11 @@ function RequestRow({ r }: { r: MediaRequest }) {
           {relative(r.createdAt)}
           {r.library && ` · for ${r.library}`}
         </p>
+        {r.release && (
+          <p className="mt-0.5 text-xs break-all text-ink-3">
+            {[r.release.title, r.release.source, formatBytes(r.release.size)].filter(Boolean).join(' · ')}
+          </p>
+        )}
         {r.note && <p className="mt-1.5 text-[13px] text-ink-2">“{r.note}”</p>}
         {r.state === 'APPROVED' && progress !== null && (
           <div className="mt-2.5 flex max-w-sm items-center gap-3">
@@ -208,6 +231,17 @@ function RequestRow({ r }: { r: MediaRequest }) {
               {r.have} of {r.aired} episodes
             </span>
           </div>
+        )}
+        {r.state === 'APPROVED' && r.download?.state === 'DOWNLOADING' && (
+          <div className="mt-2.5 flex max-w-sm items-center gap-3">
+            <Progress value={r.download.progress} tone="live" className="flex-1" />
+            <span className="text-xs text-ink-3 tabular">{Math.floor(r.download.progress * 100)}%</span>
+          </div>
+        )}
+        {r.state === 'APPROVED' && r.download?.state === 'FAILED' && (
+          <p className="mt-1.5 text-xs text-danger">
+            {me?.permissions.downloads ? <Link to="/downloads" className="hover:underline">It couldn't be added; see why in Downloads</Link> : "It couldn't be added"}
+          </p>
         )}
         {error && <p className="mt-2 text-xs text-danger">{error.message}</p>}
       </div>

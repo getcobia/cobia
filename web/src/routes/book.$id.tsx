@@ -4,10 +4,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { BookOpen, Check, Download, ExternalLink, Highlighter, RefreshCw, Star, Undo2 } from 'lucide-react'
 import { type CSSProperties, useState } from 'react'
-import { percent, related } from '@cobia/shared/books'
+import { manyLanguages, percent, related } from '@cobia/shared/books'
 import { language } from '@cobia/shared/format'
 import { BooksQuery, RefreshBook, SetBookFinished, bookQuery, byline, contentQuery, patchReading, volume } from '../books/api'
-import { BookCover, BookGrid, BookTile } from '../books/components'
+import { BookCover, BookGrid, BookTile, progress } from '../books/components'
 import { Previews } from '../books/comic/Previews'
 import { useBookQuotes } from '../books/quotes'
 import { Empty, Page, Section } from '../components/Page'
@@ -80,6 +80,7 @@ function BookPage() {
     formats[book.format],
   ].filter(Boolean)
   const others = library ? related(book, library) : null
+  const many = !!others && manyLanguages([book, ...others.books])
   const long = (book.description?.length ?? 0) > 700
   // The text is most of the wait to start reading: fetched when someone's about to.
   const prefetch = () => void qc.prefetchQuery(contentQuery(book.content))
@@ -172,7 +173,7 @@ function BookPage() {
             <Section title={others.title}>
               <BookGrid>
                 {others.books.slice(0, 12).map((b) => (
-                  <BookTile key={b.id} book={b} />
+                  <BookTile key={b.id} book={b} label={many && language(b.language) ? [language(b.language), progress(b)].filter(Boolean).join(' · ') : undefined} />
                 ))}
               </BookGrid>
             </Section>

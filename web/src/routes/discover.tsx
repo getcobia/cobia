@@ -65,6 +65,7 @@ const AddMediaQuery = graphql(`
         because
         inLibrary
         downloading
+        requested
       }
       shows {
         id
@@ -88,6 +89,7 @@ const AddMediaQuery = graphql(`
         because
         inLibrary
         downloading
+        requested
       }
       movies {
         id
@@ -111,6 +113,7 @@ const AddMediaQuery = graphql(`
         because
         inLibrary
         downloading
+        requested
       }
       books {
         id
@@ -134,6 +137,7 @@ const AddMediaQuery = graphql(`
         because
         inLibrary
         downloading
+        requested
       }
       music {
         id
@@ -157,6 +161,7 @@ const AddMediaQuery = graphql(`
         because
         inLibrary
         downloading
+        requested
       }
     }
   }
@@ -185,8 +190,11 @@ function AddMediaPage() {
   const [picked, setPicked] = useState<MediaDiscoveryItem | null>(null)
 
   const canDownload = !!(me?.permissions.manageShows || me?.permissions.downloads)
-  const canBrowse = canDownload || !!me?.permissions.request
-  useTitle('Add media')
+  const canRequest = !canDownload && !!me?.permissions.request
+  const canBrowse = canDownload || canRequest
+  const may = canDownload ? 'download' : canRequest ? 'request' : null
+  const name = canRequest ? 'Request media' : 'Add media'
+  useTitle(name)
 
   useEffect(() => {
     const next = q.trim()
@@ -234,7 +242,7 @@ function AddMediaPage() {
 
   return (
     <Page arrive={!!data}>
-      <PageTitle>Add media</PageTitle>
+      <PageTitle>{name}</PageTitle>
 
       <div className="mb-8 flex flex-col gap-2 sm:flex-row sm:items-center">
         <Squircle radius={14} edge className="flex h-12 min-w-0 flex-none items-center gap-3 bg-raised px-4 sm:flex-1">
@@ -307,14 +315,14 @@ function AddMediaPage() {
             <AddMediaLane
               title="Recommended for you"
               items={data.recommendations}
-              canDownload={canDownload}
+              may={may}
               showKind
               onPick={setPicked}
             />
-            <AddMediaLane title="Shows" items={data.shows} canDownload={canDownload} onPick={setPicked} />
-            <AddMediaLane title="Movies" items={data.movies} canDownload={canDownload} onPick={setPicked} />
-            <AddMediaLane title="Books" items={data.books} canDownload={canDownload} onPick={setPicked} />
-            <AddMediaLane title="Music" items={data.music} canDownload={canDownload} square onPick={setPicked} />
+            <AddMediaLane title="Shows" items={data.shows} may={may} onPick={setPicked} />
+            <AddMediaLane title="Movies" items={data.movies} may={may} onPick={setPicked} />
+            <AddMediaLane title="Books" items={data.books} may={may} onPick={setPicked} />
+            <AddMediaLane title="Music" items={data.music} may={may} square onPick={setPicked} />
           </>
         )
       )}
@@ -334,7 +342,7 @@ function AddMediaPage() {
               <AddMediaCard
                 key={item.id}
                 item={item}
-                canDownload={canDownload}
+                may={may}
                 square={kind === 'MUSIC'}
                 showKind={!kind}
                 onPick={() => setPicked(item)}
@@ -348,7 +356,7 @@ function AddMediaPage() {
         <AddMediaDialog
           item={picked}
           libraries={data.libraries}
-          canDownload={canDownload}
+          may={may}
           onClose={() => setPicked(null)}
         />
       )}
