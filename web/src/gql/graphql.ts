@@ -335,6 +335,13 @@ export type NewListenRoom = {
   tracks: Array<number>;
 };
 
+export type NewMediaRequest = {
+  /** The `id` of what Add media offered. */
+  id: string;
+  library: string;
+  note?: string | null | undefined;
+};
+
 export type NewQuote = {
   bookId: number;
   end: number;
@@ -513,6 +520,12 @@ export type Repeat =
   | 'ALL'
   | 'OFF'
   | 'ONE';
+
+export type RequestProgress =
+  | 'DOWNLOADING'
+  | 'FAILED'
+  /** It's in the library. */
+  | 'READY';
 
 export type RequestState =
   | 'APPROVED'
@@ -761,9 +774,9 @@ export type ArtistCardFragment = { id: number, name: string, albumCount: number,
 
 export type PlaylistCardFragment = { id: number, name: string, comment: string | null, public: boolean, mine: boolean, trackCount: number, duration: number, covers: Array<string>, owner: { id: number, username: string } };
 
-export type BookCardFragment = { id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, format: BookFormat, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null };
+export type BookCardFragment = { id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, language: string | null, format: BookFormat, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null };
 
-export type BookDetailFragment = { description: string | null, publisher: string | null, published: string | null, language: string | null, isbn: string | null, genres: Array<string>, chapterCount: number, pages: number | null, rating: number | null, size: number, provider: string | null, providerUrl: string | null, fetched: boolean, coverTint: string | null, content: string, files: string, file: string, id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, format: BookFormat, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null };
+export type BookDetailFragment = { description: string | null, publisher: string | null, published: string | null, isbn: string | null, genres: Array<string>, chapterCount: number, pages: number | null, rating: number | null, size: number, provider: string | null, providerUrl: string | null, fetched: boolean, coverTint: string | null, content: string, files: string, file: string, id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, language: string | null, format: BookFormat, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null };
 
 export type QuoteMarkFragment = { id: number, name: string, mine: boolean, canManage: boolean, public: boolean, link: string | null, linkLive: boolean, createdAt: number, sharedAt: number | null, owner: { id: number, username: string, avatar: string | null }, source: { label: string | null }, quote: { text: string, range: { start: number, end: number } | null } | null, recipients: Array<{ user: { id: number, username: string, avatar: string | null } }> };
 
@@ -790,19 +803,19 @@ export type BooksQueryVariables = Exact<{
 }>;
 
 
-export type BooksQuery = { books: Array<{ id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, format: BookFormat, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null }> };
+export type BooksQuery = { books: Array<{ id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, language: string | null, format: BookFormat, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null }> };
 
 export type BookQueryVariables = Exact<{
   id: number;
 }>;
 
 
-export type BookQuery = { book: { description: string | null, publisher: string | null, published: string | null, language: string | null, isbn: string | null, genres: Array<string>, chapterCount: number, pages: number | null, rating: number | null, size: number, provider: string | null, providerUrl: string | null, fetched: boolean, coverTint: string | null, content: string, files: string, file: string, id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, format: BookFormat, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null } | null };
+export type BookQuery = { book: { description: string | null, publisher: string | null, published: string | null, isbn: string | null, genres: Array<string>, chapterCount: number, pages: number | null, rating: number | null, size: number, provider: string | null, providerUrl: string | null, fetched: boolean, coverTint: string | null, content: string, files: string, file: string, id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, language: string | null, format: BookFormat, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null } | null };
 
 export type ReadingNowQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type ReadingNowQuery = { readingNow: Array<{ id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, format: BookFormat, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null }>, newBooks: Array<{ library: string, books: Array<{ id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, format: BookFormat, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null }> }> };
+export type ReadingNowQuery = { readingNow: Array<{ id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, language: string | null, format: BookFormat, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null }>, newBooks: Array<{ library: string, books: Array<{ id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, language: string | null, format: BookFormat, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null }> }> };
 
 export type SaveReadingMutationVariables = Exact<{
   id: number;
@@ -878,6 +891,13 @@ export type AddMediaDownloadMutationVariables = Exact<{
 
 
 export type AddMediaDownloadMutation = { addMediaDownload: { id: number, name: string } };
+
+export type RequestMediaMutationVariables = Exact<{
+  input: NewMediaRequest;
+}>;
+
+
+export type RequestMediaMutation = { requestMedia: { id: number, state: RequestState } };
 
 export type ColorSchemesQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -1960,7 +1980,7 @@ export type AddMediaQueryVariables = Exact<{
 }>;
 
 
-export type AddMediaQuery = { addMedia: { hasSources: boolean, sources: Array<string>, errors: Array<string>, libraries: Array<{ name: string, kind: LibraryKind, managed: boolean }>, recommendations: Array<{ id: string, kind: AddMediaKind, title: string, rawTitle: string, subtitle: string | null, year: number | null, poster: string | null, overview: string | null, genres: Array<string>, format: string | null, source: string, size: number | null, seeders: number | null, leechers: number | null, published: number | null, page: string | null, link: string, infoHash: string | null, because: string | null, inLibrary: boolean, downloading: boolean }>, shows: Array<{ id: string, kind: AddMediaKind, title: string, rawTitle: string, subtitle: string | null, year: number | null, poster: string | null, overview: string | null, genres: Array<string>, format: string | null, source: string, size: number | null, seeders: number | null, leechers: number | null, published: number | null, page: string | null, link: string, infoHash: string | null, because: string | null, inLibrary: boolean, downloading: boolean }>, movies: Array<{ id: string, kind: AddMediaKind, title: string, rawTitle: string, subtitle: string | null, year: number | null, poster: string | null, overview: string | null, genres: Array<string>, format: string | null, source: string, size: number | null, seeders: number | null, leechers: number | null, published: number | null, page: string | null, link: string, infoHash: string | null, because: string | null, inLibrary: boolean, downloading: boolean }>, books: Array<{ id: string, kind: AddMediaKind, title: string, rawTitle: string, subtitle: string | null, year: number | null, poster: string | null, overview: string | null, genres: Array<string>, format: string | null, source: string, size: number | null, seeders: number | null, leechers: number | null, published: number | null, page: string | null, link: string, infoHash: string | null, because: string | null, inLibrary: boolean, downloading: boolean }>, music: Array<{ id: string, kind: AddMediaKind, title: string, rawTitle: string, subtitle: string | null, year: number | null, poster: string | null, overview: string | null, genres: Array<string>, format: string | null, source: string, size: number | null, seeders: number | null, leechers: number | null, published: number | null, page: string | null, link: string, infoHash: string | null, because: string | null, inLibrary: boolean, downloading: boolean }> } };
+export type AddMediaQuery = { addMedia: { hasSources: boolean, sources: Array<string>, errors: Array<string>, libraries: Array<{ name: string, kind: LibraryKind, managed: boolean }>, recommendations: Array<{ id: string, kind: AddMediaKind, title: string, rawTitle: string, subtitle: string | null, year: number | null, poster: string | null, overview: string | null, genres: Array<string>, format: string | null, source: string, size: number | null, seeders: number | null, leechers: number | null, published: number | null, page: string | null, link: string, infoHash: string | null, because: string | null, inLibrary: boolean, downloading: boolean, requested: boolean }>, shows: Array<{ id: string, kind: AddMediaKind, title: string, rawTitle: string, subtitle: string | null, year: number | null, poster: string | null, overview: string | null, genres: Array<string>, format: string | null, source: string, size: number | null, seeders: number | null, leechers: number | null, published: number | null, page: string | null, link: string, infoHash: string | null, because: string | null, inLibrary: boolean, downloading: boolean, requested: boolean }>, movies: Array<{ id: string, kind: AddMediaKind, title: string, rawTitle: string, subtitle: string | null, year: number | null, poster: string | null, overview: string | null, genres: Array<string>, format: string | null, source: string, size: number | null, seeders: number | null, leechers: number | null, published: number | null, page: string | null, link: string, infoHash: string | null, because: string | null, inLibrary: boolean, downloading: boolean, requested: boolean }>, books: Array<{ id: string, kind: AddMediaKind, title: string, rawTitle: string, subtitle: string | null, year: number | null, poster: string | null, overview: string | null, genres: Array<string>, format: string | null, source: string, size: number | null, seeders: number | null, leechers: number | null, published: number | null, page: string | null, link: string, infoHash: string | null, because: string | null, inLibrary: boolean, downloading: boolean, requested: boolean }>, music: Array<{ id: string, kind: AddMediaKind, title: string, rawTitle: string, subtitle: string | null, year: number | null, poster: string | null, overview: string | null, genres: Array<string>, format: string | null, source: string, size: number | null, seeders: number | null, leechers: number | null, published: number | null, page: string | null, link: string, infoHash: string | null, because: string | null, inLibrary: boolean, downloading: boolean, requested: boolean }> } };
 
 export type DownloadsQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -2103,7 +2123,7 @@ export type RemovePlaylistTrackMutation = { removePlaylistTrack: boolean };
 export type RequestsQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type RequestsQuery = { requests: Array<{ id: number, name: string, kind: TitleKind, year: number | null, poster: string | null, library: string | null, state: RequestState, note: string | null, createdAt: number, have: number | null, aired: number | null, user: { id: number, username: string, avatar: string | null } | null, title: { id: number } | null }> };
+export type RequestsQuery = { requests: Array<{ id: number, name: string, kind: AddMediaKind, year: number | null, poster: string | null, library: string | null, state: RequestState, note: string | null, createdAt: number, have: number | null, aired: number | null, user: { id: number, username: string, avatar: string | null } | null, title: { id: number } | null, release: { title: string, source: string, size: number | null } | null, download: { state: RequestProgress, progress: number } | null, book: { id: number } | null }> };
 
 export type ApproveRequestMutationVariables = Exact<{
   id: number;
@@ -3187,6 +3207,7 @@ export const BookCardFragmentDoc = new TypedDocumentString(`
   authors
   series
   seriesIndex
+  language
   format
   year
   cover
@@ -3206,7 +3227,6 @@ export const BookDetailFragmentDoc = new TypedDocumentString(`
   description
   publisher
   published
-  language
   isbn
   genres
   chapterCount
@@ -3228,6 +3248,7 @@ export const BookDetailFragmentDoc = new TypedDocumentString(`
   authors
   series
   seriesIndex
+  language
   format
   year
   cover
@@ -3613,6 +3634,7 @@ export const BooksDocument = new TypedDocumentString(`
   authors
   series
   seriesIndex
+  language
   format
   year
   cover
@@ -3638,6 +3660,7 @@ export const BookDocument = new TypedDocumentString(`
   authors
   series
   seriesIndex
+  language
   format
   year
   cover
@@ -3655,7 +3678,6 @@ fragment BookDetail on Book {
   description
   publisher
   published
-  language
   isbn
   genres
   chapterCount
@@ -3689,6 +3711,7 @@ export const ReadingNowDocument = new TypedDocumentString(`
   authors
   series
   seriesIndex
+  language
   format
   year
   cover
@@ -3849,6 +3872,14 @@ export const AddMediaDownloadDocument = new TypedDocumentString(`
   }
 }
     `) as unknown as TypedDocumentString<AddMediaDownloadMutation, AddMediaDownloadMutationVariables>;
+export const RequestMediaDocument = new TypedDocumentString(`
+    mutation RequestMedia($input: NewMediaRequest!) {
+  requestMedia(input: $input) {
+    id
+    state
+  }
+}
+    `) as unknown as TypedDocumentString<RequestMediaMutation, RequestMediaMutationVariables>;
 export const ColorSchemesDocument = new TypedDocumentString(`
     query ColorSchemes {
   colorSchemes {
@@ -7927,6 +7958,7 @@ export const AddMediaDocument = new TypedDocumentString(`
       because
       inLibrary
       downloading
+      requested
     }
     shows {
       id
@@ -7950,6 +7982,7 @@ export const AddMediaDocument = new TypedDocumentString(`
       because
       inLibrary
       downloading
+      requested
     }
     movies {
       id
@@ -7973,6 +8006,7 @@ export const AddMediaDocument = new TypedDocumentString(`
       because
       inLibrary
       downloading
+      requested
     }
     books {
       id
@@ -7996,6 +8030,7 @@ export const AddMediaDocument = new TypedDocumentString(`
       because
       inLibrary
       downloading
+      requested
     }
     music {
       id
@@ -8019,6 +8054,7 @@ export const AddMediaDocument = new TypedDocumentString(`
       because
       inLibrary
       downloading
+      requested
     }
   }
 }
@@ -8451,6 +8487,18 @@ export const RequestsDocument = new TypedDocumentString(`
     createdAt
     have
     aired
+    release {
+      title
+      source
+      size
+    }
+    download {
+      state
+      progress
+    }
+    book {
+      id
+    }
   }
 }
     fragment Person on User {

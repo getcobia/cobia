@@ -731,6 +731,7 @@ fragment BookCard on Book {
   authors
   series
   seriesIndex
+  language
   format
   year
   cover
@@ -749,7 +750,6 @@ fragment BookDetail on Book {
   description
   publisher
   published
-  language
   isbn
   genres
   chapterCount
