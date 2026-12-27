@@ -301,6 +301,39 @@ fn tidy(name: &str) -> String {
     if bare.is_empty() { name.trim().to_string() } else { bare.to_string() }
 }
 
+/// The language a release says it's in, as in "Dungeon Meshi v03 (2017) [EN].cbz".
+fn spoken(name: &str) -> Option<&'static str> {
+    static TAGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\[({]\s*([^\])}]+?)\s*[\])}]").unwrap());
+    const LANGUAGES: [(&str, &[&str]); 21] = [
+        ("en", &["en", "eng", "english"]),
+        ("ja", &["ja", "jp", "jpn", "japanese"]),
+        ("ko", &["ko", "kr", "kor", "korean"]),
+        ("zh", &["zh", "cn", "chi", "chs", "cht", "chinese"]),
+        ("es", &["es", "esp", "spa", "spanish", "español"]),
+        ("fr", &["fr", "fre", "fra", "french", "français"]),
+        ("de", &["de", "ger", "deu", "german", "deutsch"]),
+        ("it", &["it", "ita", "italian", "italiano"]),
+        ("pt", &["pt", "por", "pt-br", "portuguese", "português"]),
+        ("ru", &["ru", "rus", "russian"]),
+        ("pl", &["pl", "pol", "polish"]),
+        ("nl", &["nl", "dut", "nld", "dutch"]),
+        ("tr", &["tr", "tur", "turkish"]),
+        ("vi", &["vi", "vie", "vietnamese"]),
+        ("id", &["id", "ind", "indonesian"]),
+        ("th", &["th", "tha", "thai"]),
+        ("ar", &["ar", "ara", "arabic"]),
+        ("uk", &["uk", "ukr", "ukrainian"]),
+        ("cs", &["cs", "cze", "ces", "czech"]),
+        ("hu", &["hu", "hun", "hungarian", "magyar"]),
+        ("sv", &["sv", "swe", "swedish"]),
+    ];
+
+    TAGS.captures_iter(name).find_map(|c| {
+        let tag = c[1].to_lowercase();
+        LANGUAGES.iter().find(|(_, names)| names.contains(&tag.as_str())).map(|(code, _)| *code)
+    })
+}
+
 /// Which of its series a name says a comic is.
 struct Numbered {
     series: String,
@@ -372,6 +405,11 @@ fn numbered_title(series: &str, kind: &str, n: f64) -> String {
 /// number: "Saga 007 (2012).cbz", "Dungeon Meshi/v03.cbz".
 fn name_it(meta: &mut Meta, path: &Path) {
     let part = |p: Option<&std::ffi::OsStr>| p.map(|s| tidy(&s.to_string_lossy())).unwrap_or_default();
+    if meta.language.is_none() {
+        let names = [path.file_stem(), path.parent().and_then(Path::file_name)];
+        meta.language = names.into_iter().flatten().find_map(|n| spoken(&n.to_string_lossy())).map(str::to_string);
+    }
+
     let stem = part(path.file_stem());
     let folder = part(path.parent().and_then(Path::file_name));
 
@@ -716,6 +754,15 @@ pub(crate) mod tests {
         assert_eq!(named("/x/Saga 001-006 (2013).cbz"), is("Saga #1–6", "Saga", 1.0));
         assert_eq!(named("/x/Akira.cbz"), ("Akira".into(), None, None));
         assert_eq!(named("/x/Metropolis 1949.cbz"), ("Metropolis 1949".into(), None, None));
+
+        let language = |path: &str| {
+            let mut m = Meta::default();
+            name_it(&mut m, Path::new(path));
+            m.language
+        };
+        assert_eq!(language("/x/Dungeon Meshi v03 (2017) [Digital] [EN].cbz").as_deref(), Some("en"));
+        assert_eq!(language("/x/Dungeon Meshi (Japanese)/v03.cbz").as_deref(), Some("ja"));
+        assert_eq!(language("/x/It Girl v01 (2017) (Group).cbz"), None);
 
         let mut m = Meta { series: Some("Saga".into()), ..Meta::default() };
         name_it(&mut m, Path::new("/x/saga-v02.cbz"));
