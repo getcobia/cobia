@@ -201,14 +201,35 @@ pub fn label(view: &[usize]) -> String {
     }
 }
 
-/// The book numbered after `book` in its series, if there's one.
-pub fn next_in_series(book: &Book, books: Vec<Book>) -> Option<Book> {
+/// The book numbered after `book` in its series, if there's one: in its own language, if that's
+/// here.
+pub fn next_in_series(book: &Book, books: &[Book]) -> Option<Book> {
     let (series, at) = (book.series.as_ref()?.to_lowercase(), book.series_index?);
+    let order = |b: &&Book| (b.spoken() != book.spoken(), b.series_index.unwrap_or(f64::MAX));
     books
-        .into_iter()
+        .iter()
         .filter(|b| b.id != book.id && b.series.as_ref().is_some_and(|s| s.to_lowercase() == series))
         .filter(|b| b.series_index.is_some_and(|n| n > at))
-        .min_by(|a, b| a.series_index.unwrap_or(f64::MAX).total_cmp(&b.series_index.unwrap_or(f64::MAX)))
+        .min_by(|a, b| {
+            let (a, b) = (order(a), order(b));
+            a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+        })
+        .cloned()
+}
+
+/// `book` in each language it's here in, itself among them, or none when that's the only one.
+pub fn editions(book: &Book, books: &[Book]) -> Vec<Book> {
+    let mut out = vec![book.clone()];
+    for other in books.iter().filter(|b| b.id != book.id && b.is_edition_of(book)) {
+        if out.iter().all(|b| b.spoken() != other.spoken()) {
+            out.push(other.clone());
+        }
+    }
+    if out.len() < 2 {
+        return Vec::new();
+    }
+    out.sort_by_key(|b| b.spoken().unwrap_or_else(|| "~".into()));
+    out
 }
 
 /// How far along a scrubber `view` is, from the left: it runs the way the book does.
@@ -326,9 +347,31 @@ mod tests {
             book(9, Some("Other"), Some(2.0)),
             book(5, Some("Lanterns"), None),
         ];
-        let next = |book: &Book| next_in_series(book, all.clone()).map(|b| b.id);
+        let next = |book: &Book| next_in_series(book, &all).map(|b| b.id);
         assert_eq!([0, 2, 1, 4].map(|i| next(&all[i])), [Some(2), Some(3), None, None]);
         assert_eq!(next(&book(7, None, Some(1.0))), None);
+    }
+
+    #[test]
+    fn a_series_in_two_languages_is_read_in_one_of_them() {
+        let book = |id, n, language: Option<&str>| Book {
+            id,
+            series: Some("Lanterns".into()),
+            series_index: Some(n),
+            language: language.map(str::to_owned),
+            ..Book::default()
+        };
+        let all = [
+            book(1, 1.0, Some("en-US")),
+            book(2, 1.0, Some("ja")),
+            book(3, 2.0, Some("ja")),
+            book(4, 2.0, Some("en")),
+            book(5, 3.0, Some("ja")),
+        ];
+        let ids = |i: usize| editions(&all[i], &all).iter().map(|b| b.id).collect::<Vec<_>>();
+        assert_eq!([ids(0), ids(2), ids(4)], [vec![1, 2], vec![4, 3], vec![]]);
+        let next = |i: usize| next_in_series(&all[i], &all).map(|b| b.id);
+        assert_eq!([next(0), next(1), next(3), next(4)], [Some(4), Some(3), Some(5), None]);
     }
 
     #[test]

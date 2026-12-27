@@ -228,7 +228,7 @@ pub(super) fn book<'a>(app: &'a App, id: i64, look: &Look) -> View<'a> {
     let about = [
         book.publisher.clone(),
         book.published.as_ref().map(|at| format!("Published {at}")),
-        crate::player::tracks::language(book.language.as_deref()).map(|l| l.into_owned()),
+        crate::player::tracks::language(card.language.as_deref()).map(|l| l.into_owned()),
         book.isbn.as_ref().map(|n| format!("ISBN {n}")),
         Some(size),
     ]

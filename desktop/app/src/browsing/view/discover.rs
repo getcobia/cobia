@@ -208,6 +208,8 @@ fn media_card<'a>(b: &'a Browsing, item: &'a AddMediaItem, square: bool, show_ki
         Some("In your library")
     } else if item.downloading {
         Some("Downloading")
+    } else if item.requested {
+        Some("Requested")
     } else {
         None
     };
@@ -255,15 +257,13 @@ fn media_card<'a>(b: &'a Browsing, item: &'a AddMediaItem, square: bool, show_ki
         .plain()
         .on_press(msg(b, Message::Dialog(Some(Dialog::AddMedia(std::sync::Arc::new(item.clone()))))))
         .boxed();
-    let hint = if item.in_library {
-        Some("In your library")
-    } else if item.downloading {
-        Some("Downloading")
-    } else if can_download {
+    let hint = status.or(if can_download {
         Some("Click to download")
+    } else if can.request {
+        Some("Click to request")
     } else {
         None
-    };
+    });
     let mut details = column![text(&item.title, ty::S15, look.ink).font(SEMIBOLD)].spacing(8);
     if let Some(subtitle) = &item.subtitle {
         details = details.push(text(subtitle, ty::S13, look.ink_2).boxed());

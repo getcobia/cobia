@@ -74,20 +74,18 @@ pub(super) fn library<'a>(b: &'a Browsing, route: &Route, name: &'a str, look: &
 }
 
 fn current_book<'a>(books: &[&'a Book]) -> Option<&'a Book> {
+    // Read in one language, it's read.
+    let finished = |b: &Book| b.is_finished() || books.iter().any(|o| o.is_finished() && o.is_edition_of(b));
     books
         .iter()
         .filter(|b| b.reading.as_ref().is_some_and(|r| !r.finished && r.position > 0.0))
         .max_by_key(|b| b.reading.as_ref().map_or(0, |r| r.updated_at))
         .copied()
         .or_else(|| {
-            let last = books.iter().rposition(|b| b.reading.as_ref().is_some_and(|r| r.finished));
-            books
-                .iter()
-                .skip(last.map_or(0, |i| i + 1))
-                .find(|b| !b.reading.as_ref().is_some_and(|r| r.finished))
-                .copied()
+            let last = books.iter().rposition(|b| finished(b));
+            books.iter().skip(last.map_or(0, |i| i + 1)).find(|b| !finished(b)).copied()
         })
-        .or_else(|| books.iter().find(|b| !b.reading.as_ref().is_some_and(|r| r.finished)).copied())
+        .or_else(|| books.iter().find(|b| !finished(b)).copied())
         .or_else(|| books.first().copied())
 }
 /// A book's cover and what's under it: how far in, or which it is and whose.
@@ -315,9 +313,12 @@ pub(super) fn books<'a>(b: &'a Browsing, name: &str, series: Option<&str>, look:
                 .boxed(),
         ],
     };
+    let many = books.iter().map(|b| b.spoken()).collect::<std::collections::HashSet<_>>().len() > 1;
     let grid = layout::virtual_poster_grid(books.len(), height, move |i| {
         let book = books[i];
+        let language = crate::player::tracks::language(book.language.as_deref()).filter(|_| many);
         let name = book.volume().unwrap_or_else(|| book.title.clone());
+        let name = [name].into_iter().chain(language.map(|l| l.into_owned())).collect::<Vec<_>>().join(" · ");
         let caption = book.progress().unwrap_or_else(|| "Not started".into());
         tile(b, book, &[], name.into(), caption, Route::Book(book.id as u64), &l)
     });

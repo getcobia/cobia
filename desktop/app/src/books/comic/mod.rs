@@ -80,7 +80,9 @@ pub enum Message {
     Rtl(bool),
     Cover(bool),
     Look(Appearance),
-    Next(Option<Book>),
+    /// The next in its series, and it in each language there is.
+    Series(Option<Book>, Vec<Book>),
+    Edition(i64),
     Fullscreen,
     Leave(Route),
 }
@@ -90,6 +92,8 @@ pub enum Message {
 pub enum Out {
     Fullscreen,
     Leave(Route),
+    /// It in another language, at the page being read.
+    Edition(i64, usize),
 }
 
 /// How far in, and where to.
@@ -133,6 +137,7 @@ pub enum Want {
 }
 
 pub struct Comic {
+    id: Option<i64>,
     key: String,
     path: Option<PathBuf>,
     kept: Kept,
@@ -169,6 +174,7 @@ pub struct Comic {
     /// Where the pointer was when the bars were put away, to not bring them back at once.
     hushed: Option<Point>,
     pub next: Option<Book>,
+    pub editions: Vec<Book>,
 }
 
 impl Comic {
@@ -177,6 +183,7 @@ impl Comic {
         let pages = model::pages(doc);
         let page = if position >= doc.length { 0 } else { position.min(pages.len().saturating_sub(1)) };
         let mut comic = Self {
+            id: Some(id),
             key: model::key(id, series),
             kept: path.as_deref().map(Kept::load).unwrap_or_default(),
             path,
@@ -206,10 +213,15 @@ impl Comic {
             held: false,
             hushed: None,
             next: None,
+            editions: Vec::new(),
             pages,
         };
         comic.lay_out();
         comic
+    }
+
+    pub fn id(&self) -> Option<i64> {
+        self.id
     }
 
     pub fn is_strip(&self) -> bool {
@@ -474,7 +486,8 @@ impl Comic {
                 self.lay_out();
                 self.keep();
             },
-            Message::Next(book) => self.next = book,
+            Message::Series(next, editions) => (self.next, self.editions) = (next, editions),
+            Message::Edition(id) => return Some(Out::Edition(id, self.page)),
             Message::Fullscreen => return Some(Out::Fullscreen),
             Message::Leave(route) => return Some(Out::Leave(route)),
         }

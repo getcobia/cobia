@@ -79,6 +79,7 @@
     because
     inLibrary
     downloading
+    requested
   }
 
 
@@ -200,6 +201,7 @@
         ...Person
       }
       name
+      kind
       year
       poster
       library
@@ -211,6 +213,18 @@
       createdAt
       have
       aired
+      release {
+        title
+        source
+        size
+      }
+      download {
+        state
+        progress
+      }
+      book {
+        id
+      }
     }
   }
 
@@ -316,6 +330,13 @@
 
   query BrowseAiredEpisodes($provider: Provider!, $id: String!) {
     airedEpisodes(provider: $provider, id: $id)
+  }
+
+
+  mutation BrowseRequestMedia($input: NewMediaRequest!) {
+    requestMedia(input: $input) {
+      id
+    }
   }
 
 

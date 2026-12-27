@@ -102,6 +102,7 @@ pub enum Action {
     Add(Arc<Discover>, String, String, String),
     Request(Arc<Discover>, String),
     AddMediaDownload(Arc<AddMediaItem>, String),
+    RequestMedia(Arc<AddMediaItem>, String, String),
     Manage(i64),
     UpdateSeries(i64, Value),
     RefreshSchedule(i64),
@@ -302,11 +303,13 @@ impl Browsing {
             "MUSIC" => "MUSIC",
             _ => "VIDEO",
         };
+        // What's asked for has to be downloadable into it; whoever downloads is told when it isn't.
+        let downloads = self.can().manage_shows || self.can().downloads;
         let mut libraries: Vec<_> = self
             .data(&self.add_media_key())
             .or_else(|| self.previous_discover.as_ref().and_then(|k| self.data(k)))
             .and_then(|d| d.add_media.as_ref())
-            .map(|c| c.libraries.iter().filter(|l| l.kind == wanted).cloned().collect())
+            .map(|c| c.libraries.iter().filter(|l| l.kind == wanted && (l.managed || downloads)).cloned().collect())
             .unwrap_or_default();
         libraries.sort_by_key(|l| !l.managed);
         libraries
@@ -518,9 +521,9 @@ impl Browsing {
                         )
                     }),
                     api::events::ChangedList::NOTIFICATIONS => self.invalidate(|k| matches!(k, Key::Inbox)),
-                    api::events::ChangedList::REQUESTS => {
-                        self.invalidate(|k| matches!(k, Key::Requests | Key::Coming | Key::Calendar(_) | Key::Soon))
-                    },
+                    api::events::ChangedList::REQUESTS => self.invalidate(|k| {
+                        matches!(k, Key::Requests | Key::Coming | Key::Calendar(_) | Key::Soon | Key::AddMedia(..))
+                    }),
                     api::events::ChangedList::USERS => self.invalidate(|_| true),
                     _ => {},
                 },
@@ -781,6 +784,7 @@ impl Browsing {
                 if let Some(Dialog::AddMedia(item)) = &dialog {
                     self.pick_library =
                         self.media_libraries(&item.kind).first().map(|l| l.name.clone()).unwrap_or_default();
+                    self.note.clear();
                 }
                 if let Some(Dialog::SeriesSettings(s)) = &dialog {
                     self.draft = SeriesDraft {
@@ -914,6 +918,13 @@ impl Browsing {
                         entry.data.as_ref().is_some_and(|d| d.calendar.iter().any(|e| e.download.is_some()));
                     let interval = match key {
                         Key::Downloads | Key::Engine => 2,
+                        Key::Requests
+                            if entry.data.as_ref().is_some_and(|d| {
+                                d.requests.iter().any(|r| r.download.as_ref().is_some_and(|d| d.state == "DOWNLOADING"))
+                            }) =>
+                        {
+                            2
+                        },
                         Key::Calendar(_) => {
                             if downloading {
                                 2
@@ -1076,6 +1087,7 @@ impl Browsing {
             Action::TitleWatched(_, false) | Action::Watched(_, false) => Some("Marked unwatched".into()),
             Action::DownloadSubtitle { .. } => Some("Subtitle saved".into()),
             Action::AddMediaDownload(ref item, _) => Some(format!("Downloading {}", item.title)),
+            Action::RequestMedia(ref item, ..) => Some(format!("Requested {}", item.title)),
             _ => Some("Saved".into()),
         };
         self.pending_action = Some(action.clone());
@@ -1210,6 +1222,7 @@ async fn mutate(api: &Api, action: Action) -> Result<Option<String>, api::Error>
         Action::DeleteNotice(id) => mutation::<BrowseDeleteNotifications>(api, json!({"id":id})).await,
         Action::Add(r, library, monitor, profile) => mutation::<BrowseAddSeries>(api, json!({"input":{"library":library,"provider":r.provider,"providerId":r.id,"name":r.name,"year":r.year,"poster":r.poster,"overview":r.overview,"monitor":monitor,"profile":if profile.is_empty(){None}else{Some(profile)}}})).await,
         Action::Request(r, note) => mutation::<BrowseCreateRequest>(api, json!({"input":{"library":r.library,"providerId":r.id,"name":r.name,"year":r.year,"poster":r.poster,"overview":r.overview,"note":if note.is_empty(){None}else{Some(note)}}})).await,
+        Action::RequestMedia(item, library, note) => mutation::<BrowseRequestMedia>(api, json!({"input":{"id":item.id,"library":library,"note":(!note.trim().is_empty()).then_some(note)}})).await,
         Action::AddMediaDownload(item, library) => mutation::<BrowseAddMediaDownload>(api, json!({"input":{"library":library,"kind":item.kind,"title":item.title,"poster":item.poster,"release":{"title":item.raw_title,"source":item.source,"link":item.link,"infoHash":item.info_hash,"size":item.size,"seeders":item.seeders,"leechers":item.leechers,"published":item.published,"page":item.page,"categories":[]}}})).await,
         Action::Manage(id) => mutation::<BrowseManageTitle>(api, json!({"titleId":id})).await,
         Action::UpdateSeries(id, patch) => mutation::<BrowseUpdateSeries>(api, json!({"id":id,"patch":patch})).await,
@@ -1580,6 +1593,7 @@ mod tests {
                 Arc::new(AddMediaItem { kind: "BOOK".into(), ..Default::default() }),
                 "Books".into(),
             ),
+            Action::RequestMedia(Arc::new(AddMediaItem::default()), "Books".into(), String::new()),
             Action::Manage(1),
             Action::UpdateSeries(1, json!({"monitor":"MISSING"})),
             Action::RefreshSchedule(1),

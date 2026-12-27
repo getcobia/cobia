@@ -228,12 +228,29 @@ fn contents<'a>(comic: &'a Comic, look: &Look) -> Element<'a, Message> {
     container(scrollable(Column::with_children(list).width(Fill))).height(iced_core::Length::Shrink.max(height)).boxed()
 }
 
-fn settings<'a>(comic: &Comic, look: &Look) -> Element<'a, Message> {
+fn settings<'a>(comic: &'a Comic, look: &Look) -> Element<'a, Message> {
     let kept = comic.look();
     let setting = |name: &'a str, control: Element<'a, Message>| {
         column![text(name, ty::SM, look.ink), control].spacing(4).width(Fill).boxed()
     };
-    let mut list = column![setting(
+    let mut list = Column::new().spacing(12).width(Fill);
+    if !comic.editions.is_empty() {
+        let languages = comic.editions.iter().map(|book| {
+            let here = Some(book.id) == comic.id();
+            let name = crate::player::tracks::language(book.language.as_deref()).unwrap_or("Unknown".into());
+            let glyph = if here { Icon::Check } else { Icon::Globe };
+            menu_item(
+                Some(glyph),
+                inherit(name, ty::S13),
+                None,
+                here,
+                (!here).then_some(Message::Edition(book.id)),
+                look,
+            )
+        });
+        list = list.push(setting("Language", Column::with_children(languages).spacing(2).boxed()));
+    }
+    list = list.push(setting(
         "Layout",
         segmented_fill(
             comic.prefs.layout,
@@ -241,9 +258,7 @@ fn settings<'a>(comic: &Comic, look: &Look) -> Element<'a, Message> {
             Message::Layout,
             look,
         ),
-    )]
-    .spacing(12)
-    .width(Fill);
+    ));
     if comic.is_strip() {
         list = list.push(setting(
             "Strip width",

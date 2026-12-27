@@ -36,7 +36,6 @@ pub struct Detail {
     pub description: Option<String>,
     pub publisher: Option<String>,
     pub published: Option<String>,
-    pub language: Option<String>,
     pub isbn: Option<String>,
     pub genres: Vec<String>,
     pub chapter_count: usize,
@@ -157,6 +156,8 @@ pub struct Books {
     pub image_requests: HashSet<String>,
     pub thumbs: HashMap<usize, Handle>,
     thumbs_asked: bool,
+    /// The page to open a book at, when it isn't where it was left.
+    open_at: Option<(i64, usize)>,
     pub metrics: Arc<Mutex<article::Metrics>>,
     loading: bool,
     reading: bool,
@@ -205,6 +206,7 @@ impl Default for Books {
             image_requests: HashSet::new(),
             thumbs: HashMap::new(),
             thumbs_asked: false,
+            open_at: None,
             metrics: Default::default(),
             loading: false,
             reading: false,
@@ -292,6 +294,7 @@ impl Books {
                 paged,
                 fullscreen,
                 left,
+                open_at: self.open_at.take(),
                 ..Self::default()
             };
             if id.is_some() {
@@ -380,15 +383,16 @@ impl Books {
             self.request(effects, async move {
                 let library = book.card.library.clone();
                 let books = api.request_data::<api::ReaderShelf, Shelf>(api::reader_shelf::Variables { library }).await;
-                let next = books.ok().and_then(|shelf| comic::model::next_in_series(&book.card, shelf.books));
-                Message::Comic(comic::Message::Next(next))
+                let books = books.map(|shelf| shelf.books).unwrap_or_default();
+                let next = comic::model::next_in_series(&book.card, &books);
+                Message::Comic(comic::Message::Series(next, comic::model::editions(&book.card, &books)))
             });
         }
     }
 
     fn update_comic(&mut self, message: comic::Message, effects: &mut Vec<Effect>) -> Option<Route> {
         let comic = self.comic.as_mut()?;
-        if let comic::Message::Next(Some(next)) = &message
+        if let comic::Message::Series(Some(next), _) = &message
             && let Some(cover) = next.cover.clone()
         {
             self.fetch_image("next".into(), cover, effects);
@@ -415,6 +419,10 @@ impl Books {
                 None
             },
             Some(comic::Out::Leave(route)) => Some(route),
+            Some(comic::Out::Edition(id, page)) => {
+                self.open_at = Some((id, page));
+                Some(Route::Read(id as u64, None))
+            },
             None => None,
         }
     }
@@ -533,6 +541,9 @@ impl Books {
                         self.position =
                             book.card.reading.as_ref().filter(|r| !r.finished).map_or(0, |r| r.position as usize);
                         self.known = self.position;
+                    }
+                    if let Some((_, page)) = self.open_at.take_if(|(id, _)| *id == book.card.id) {
+                        self.observe(page);
                     }
                     if let Some(path) = &book.card.cover {
                         self.fetch_image("cover".into(), path.clone(), effects);
@@ -866,7 +877,7 @@ impl Books {
         self.detail = Some(Arc::new(serde_json::from_value(detail).expect("preview book")));
         let mut next = card;
         next["title"] = "Paper Lanterns, Vol. 2".into();
-        comic.update(comic::Message::Next(serde_json::from_value(next).ok()));
+        comic.update(comic::Message::Series(serde_json::from_value(next).ok(), Vec::new()));
         self.images.insert("next".into(), crate::ui::gallery::artwork(4));
         self.id = Some(21);
         self.position = 4;
