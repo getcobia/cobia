@@ -4,13 +4,15 @@
 
 import { type Chapter, chapterAt } from '@cobia/shared/books'
 import { type ComicPage, type ComicPrefs, alongOf, aspectOf, isWide, pageLabel, smallPage, viewAlong, viewOf } from '@cobia/shared/comics'
+import { language } from '@cobia/shared/format'
 import { type ReactNode, useMemo, useRef, useState } from 'react'
 import { FlatList, PixelRatio, Pressable, Text, View, useWindowDimensions } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { haptic } from '../../../modules/haptics'
+import type { BookCard } from '../../books'
 import { Img } from '../../components/Img'
-import { Segmented, Toggle } from '../../components/ui'
+import { Segmented, Select, Toggle } from '../../components/ui'
 import { Glass } from '../../effects/Glass'
 import { Squircle } from '../../effects/Squircle'
 import { useTheme } from '../../theme/ThemeProvider'
@@ -126,9 +128,33 @@ function Setting({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-export function Settings({ prefs, look, wide, onPrefs, onLook }: { prefs: ComicPrefs; look: ComicLook; wide: boolean; onPrefs: (by: Partial<ComicPrefs>) => void; onLook: (by: Partial<ComicLook>) => void }) {
+export function Settings({
+  prefs,
+  look,
+  wide,
+  editions,
+  current,
+  onPrefs,
+  onLook,
+  onEdition,
+}: {
+  prefs: ComicPrefs
+  look: ComicLook
+  wide: boolean
+  /** It in each language there is, when there's more than one, and which this is. */
+  editions: BookCard[]
+  current: number
+  onPrefs: (by: Partial<ComicPrefs>) => void
+  onLook: (by: Partial<ComicLook>) => void
+  onEdition: (id: number) => void
+}) {
   return (
     <View className="gap-5 pb-3 pt-1">
+      {editions.length > 1 && (
+        <Setting label="Language">
+          <Select title="Language" value={String(current)} options={editions.map((b) => ({ value: String(b.id), label: language(b.language) ?? 'Unknown' }))} onChange={(id) => onEdition(Number(id))} />
+        </Setting>
+      )}
       <Setting label="Layout">
         <Segmented
           optimistic={false}

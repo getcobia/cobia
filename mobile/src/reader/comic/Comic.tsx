@@ -5,7 +5,7 @@
 // phone, opens on the same one.
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { type BookDocument, chapterAt, createProgressSaver, fileUrl, nextInSeries } from '@cobia/shared/books'
+import { type BookDocument, chapterAt, createProgressSaver, editionsOf, fileUrl, nextInSeries } from '@cobia/shared/books'
 import { type ComicPage, pageAt, pageLabel, pagesOf, positionAt, viewOf, viewsOf } from '@cobia/shared/comics'
 import { Image } from 'expo-image'
 import { type Href, useRouter } from 'expo-router'
@@ -62,6 +62,10 @@ export function ComicReader({ book, doc, from }: { book: BookDetail; doc: BookDo
 
   const { data: library } = useQuery({ ...booksQuery(api, book.library), enabled: !!book.series })
   const next = library ? nextInSeries<BookCard>(book, library) : null
+  const editions = library ? editionsOf<BookCard>(book, library) : []
+  const toEdition = (id: number) => {
+    if (id !== book.id) router.replace(`/read/${id}?page=${page + 1}` as Href)
+  }
 
   const saver = useMemo(
     () =>
@@ -192,7 +196,7 @@ export function ComicReader({ book, doc, from }: { book: BookDetail; doc: BookDo
 
       <Sheet open={sheet === 'settings'} onClose={() => setSheet(null)}>
         <ScrollView style={{ maxHeight: size.h * 0.8 }} showsVerticalScrollIndicator={false}>
-          <Settings prefs={prefs} look={look} wide={wide} onPrefs={change} onLook={restyle} />
+          <Settings prefs={prefs} look={look} wide={wide} editions={editions} current={book.id} onEdition={toEdition} onPrefs={change} onLook={restyle} />
         </ScrollView>
       </Sheet>
       <Sheet open={sheet === 'chapters'} onClose={() => setSheet(null)}>

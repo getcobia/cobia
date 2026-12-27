@@ -3,7 +3,7 @@
 // where it was left, what it's about, and the rest of its series.
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { percent, related } from '@cobia/shared/books'
+import { manyLanguages, percent, related } from '@cobia/shared/books'
 import { language } from '@cobia/shared/format'
 import { useLocalSearchParams } from 'expo-router'
 import { BookOpen, Check, EllipsisVertical, ExternalLink, RefreshCw, Star, Undo2 } from 'lucide-react-native'
@@ -11,7 +11,7 @@ import { useState } from 'react'
 import { Linking, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { BooksQuery, RefreshBook, SetBookFinished, bookQuery, byline, patchReading, volume } from '../../../../src/books'
-import { BigCover, BookTile } from '../../../../src/components/BookTile'
+import { BigCover, BookTile, progress } from '../../../../src/components/BookTile'
 import { toast, toastError } from '../../../../src/components/Feedback'
 import { Ambient } from '../../../../src/components/media'
 import { Menu } from '../../../../src/components/Menu'
@@ -88,6 +88,7 @@ export default function BookScreen() {
     formats[book.format],
   ].filter(Boolean)
   const others = library ? related(book, library) : null
+  const many = !!others && manyLanguages([book, ...others.books])
   const long = (book.description?.length ?? 0) > 400
 
   return (
@@ -190,7 +191,7 @@ export default function BookScreen() {
         {others && (
           <View style={{ marginTop: comic ? 0 : STACK }}>
             <Section title={others.title}>
-              <Row data={others.books} width={124} keyOf={(b) => b.id} render={(b) => <BookTile book={b} width={124} />} />
+              <Row data={others.books} width={124} keyOf={(b) => b.id} render={(b) => <BookTile book={b} width={124} label={many && language(b.language) ? [language(b.language), progress(b)].filter(Boolean).join(' · ') : undefined} />} />
             </Section>
           </View>
         )}

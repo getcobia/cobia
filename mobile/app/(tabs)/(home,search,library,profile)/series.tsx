@@ -3,7 +3,8 @@
 // book it's at, how much of it's been read, and every book in it in order.
 
 import { useQuery } from '@tanstack/react-query'
-import { currentOf, inOrder, percent } from '@cobia/shared/books'
+import { currentOf, inOrder, manyLanguages, percent } from '@cobia/shared/books'
+import { language } from '@cobia/shared/format'
 import { useLocalSearchParams } from 'expo-router'
 import { BookOpen } from 'lucide-react-native'
 import { useCallback, useMemo } from 'react'
@@ -34,9 +35,10 @@ export default function SeriesScreen() {
   })
   useArrived(!!data)
   const books = useMemo(() => inOrder((data ?? []).filter((b) => b.series?.toLowerCase() === name.toLowerCase())), [data, name])
+  const many = manyLanguages(books)
   const renderItem = useCallback(
-    ({ item }: { item: BookCard }) => <BookTile book={item} width={width} name={volume(item.seriesIndex, item.format) ?? item.title} label={progress(item) ?? 'Not started'} />,
-    [width],
+    ({ item }: { item: BookCard }) => <BookTile book={item} width={width} name={[volume(item.seriesIndex, item.format) ?? item.title, many && language(item.language)].filter(Boolean).join(' · ')} label={progress(item) ?? 'Not started'} />,
+    [width, many],
   )
 
   if (!data)

@@ -4,7 +4,7 @@
 // more about it, as web's hover card does.
 
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Check, Clock, Download, ExternalLink } from 'lucide-react-native'
+import { Check, Clock, Download, ExternalLink, Send } from 'lucide-react-native'
 import { useState } from 'react'
 import { Linking, Text, View } from 'react-native'
 import { Squircle } from '../effects/Squircle'
@@ -19,7 +19,7 @@ import { Img } from './Img'
 import { Section } from './Page'
 import { Row } from './Row'
 import { Sheet } from './Sheet'
-import { Button, ErrorText, Field, Press, Select } from './ui'
+import { Button, ErrorText, Field, Input, Press, Select } from './ui'
 
 export const AddMediaQuery = graphql(`
   query AddMedia($query: String, $kind: AddMediaKind, $source: String) {
@@ -71,6 +71,7 @@ export const AddMediaQuery = graphql(`
     because
     inLibrary
     downloading
+    requested
   }
 `)
 
@@ -78,6 +79,15 @@ const AddMediaDownload = graphql(`
   mutation AddMediaDownload($input: AddMediaDownloadInput!) {
     addMediaDownload(input: $input) {
       id
+    }
+  }
+`)
+
+const RequestMedia = graphql(`
+  mutation RequestMedia($input: NewMediaRequest!) {
+    requestMedia(input: $input) {
+      id
+      state
     }
   }
 `)
@@ -109,7 +119,11 @@ export interface MediaItem {
   because?: string | null
   inLibrary: boolean
   downloading: boolean
+  requested: boolean
 }
+
+/** What someone may do with what they find: download it, or ask for it. */
+export type MediaAction = 'download' | 'request' | null
 
 export const MEDIA_KINDS: Record<AddMediaKind, { label: string; plural: string; libraryKind: LibraryKind }> = {
   SHOW: { label: 'Show', plural: 'Shows', libraryKind: 'VIDEO' },
@@ -153,14 +167,14 @@ function Cover({ item }: { item: MediaItem }) {
 export function MediaCard({
   item,
   width,
-  canDownload,
+  may,
   square = false,
   showKind = false,
   onPick,
 }: {
   item: MediaItem
   width: number
-  canDownload: boolean
+  may: MediaAction
   square?: boolean
   showKind?: boolean
   onPick: () => void
@@ -172,13 +186,16 @@ export function MediaCard({
     ? { label: 'In your library', icon: <Check size={14} color={tokens['media-ink']} /> }
     : item.downloading
       ? { label: 'Downloading', icon: <Clock size={14} color={tokens['media-ink']} /> }
-      : null
+      : item.requested
+        ? { label: 'Requested', icon: <Clock size={14} color={tokens['media-ink']} /> }
+        : null
   const caption = item.because
     ? `Like ${item.because}`
     : showKind
       ? [MEDIA_KINDS[item.kind].label, item.year ?? item.format ?? size].filter(Boolean).join(' · ')
       : [item.subtitle || item.format || item.source, size].filter(Boolean).join(' · ')
-  const hint = item.inLibrary ? 'In your library' : item.downloading ? 'Downloading' : canDownload ? 'Tap to download' : null
+  const hint = status?.label ?? (may ? `Tap to ${may}` : null)
+  const Act = may === 'request' ? Send : Download
   return (
     <View style={{ width }}>
       <Tilt radius={14} style={{ width, aspectRatio: square ? 1 : 2 / 3 }} onPress={onPick} onLongPress={() => setDetails(true)}>
@@ -191,9 +208,9 @@ export function MediaCard({
             <Text className="font-sans text-2xs font-medium text-media-ink">{status.label}</Text>
           </View>
         )}
-        {!status && canDownload && (
+        {!status && may && (
           <View className="absolute bottom-2 right-2 h-7 w-7 items-center justify-center rounded-full bg-ink">
-            <Download size={15} color={tokens.canvas} />
+            <Act size={15} color={tokens.canvas} />
           </View>
         )}
       </Tilt>
@@ -217,18 +234,18 @@ export function MediaCard({
             </Text>
           </View>
         )}
-        {!status && canDownload && (
+        {!status && may && (
           <Button
             variant="primary"
             size="lg"
             className="mt-4"
-            icon={<Download size={18} color={tokens['on-accent']} />}
+            icon={<Act size={18} color={tokens['on-accent']} />}
             onPress={() => {
               setDetails(false)
               onPick()
             }}
           >
-            Download
+            {may === 'request' ? 'Request' : 'Download'}
           </Button>
         )}
       </Sheet>
@@ -240,14 +257,14 @@ export function MediaCard({
 export function MediaLane({
   title,
   items,
-  canDownload,
+  may,
   square = false,
   showKind = false,
   onPick,
 }: {
   title: string
   items: MediaItem[]
-  canDownload: boolean
+  may: MediaAction
   square?: boolean
   showKind?: boolean
   onPick: (item: MediaItem) => void
@@ -260,7 +277,7 @@ export function MediaLane({
         data={items}
         width={width}
         keyOf={(item) => item.id}
-        render={(item) => <MediaCard item={item} width={width} canDownload={canDownload} square={square} showKind={showKind} onPick={() => onPick(item)} />}
+        render={(item) => <MediaCard item={item} width={width} may={may} square={square} showKind={showKind} onPick={() => onPick(item)} />}
       />
     </Section>
   )
@@ -292,30 +309,41 @@ function Heading({ item, lines = 4 }: { item: MediaItem; lines?: number }) {
 export function MediaSheet({
   item,
   libraries,
-  canDownload,
+  may,
   onClose,
 }: {
   item: MediaItem | null
   libraries: MediaLibraryOption[]
-  canDownload: boolean
+  may: MediaAction
   onClose: () => void
 }) {
   return (
     <Sheet open={!!item} onClose={onClose}>
-      {item && <DownloadForm key={item.id} item={item} libraries={libraries} canDownload={canDownload} onClose={onClose} />}
+      {item && <DownloadForm key={item.id} item={item} libraries={libraries} may={may} onClose={onClose} />}
     </Sheet>
   )
 }
 
-function DownloadForm({ item, libraries, canDownload, onClose }: { item: MediaItem; libraries: MediaLibraryOption[]; canDownload: boolean; onClose: () => void }) {
+function DownloadForm({ item, libraries, may, onClose }: { item: MediaItem; libraries: MediaLibraryOption[]; may: MediaAction; onClose: () => void }) {
   const api = useApi()
   const qc = useQueryClient()
   const go = useGo()
   const { tokens } = useTheme()
   const meta = MEDIA_KINDS[item.kind]
-  const matching = libraries.filter((l) => l.kind === meta.libraryKind).sort((a, b) => Number(b.managed) - Number(a.managed))
+  const asking = may === 'request'
+  const matching = libraries.filter((l) => l.kind === meta.libraryKind && (l.managed || !asking)).sort((a, b) => Number(b.managed) - Number(a.managed))
   const [library, setLibrary] = useState(matching[0]?.name ?? '')
   const lib = matching.find((l) => l.name === library)
+  const [note, setNote] = useState('')
+  const ask = useMutation({
+    mutationFn: () => api.request(RequestMedia, { input: { id: item.id, library, note: note.trim() || null } }),
+    onSuccess: ({ requestMedia: made }) => {
+      void qc.invalidateQueries({ queryKey: ['addMedia'] })
+      void qc.invalidateQueries({ queryKey: ['requests'] })
+      onClose()
+      toast({ title: made.state === 'APPROVED' ? `Downloading ${item.title}` : `Requested ${item.title}`, image: item.poster, tone: 'ok', action: { label: 'See requests', run: () => go('requests') } })
+    },
+  })
   const download = useMutation({
     mutationFn: () =>
       api.request(AddMediaDownload, {
@@ -363,7 +391,7 @@ function DownloadForm({ item, libraries, canDownload, onClose }: { item: MediaIt
             )}
           </View>
         </View>
-        {canDownload && matching.length > 0 && (
+        {may && matching.length > 0 && (!asking || matching.length > 1) && (
           <>
             <Field label="Library">
               <Select title="Library" value={library} options={matching.map((l) => ({ value: l.name, label: l.name }))} onChange={setLibrary} />
@@ -373,11 +401,31 @@ function DownloadForm({ item, libraries, canDownload, onClose }: { item: MediaIt
             )}
           </>
         )}
-        {canDownload && matching.length === 0 && (
-          <Text className="font-sans text-sm text-ink-2">No {meta.label.toLowerCase()} library exists yet. Add one in Settings → Libraries first.</Text>
+        {asking && matching.length > 0 && !item.requested && (
+          <Field label="A note for the admin (optional)">
+            <Input value={note} onChangeText={setNote} />
+          </Field>
         )}
-        {download.error && <ErrorText>{(download.error as Error).message}</ErrorText>}
-        {canDownload && (
+        {may && matching.length === 0 && (
+          <Text className="font-sans text-sm text-ink-2">
+            {asking
+              ? `There's no ${meta.label.toLowerCase()} library things can be downloaded into yet.`
+              : `No ${meta.label.toLowerCase()} library exists yet. Add one in Settings → Libraries first.`}
+          </Text>
+        )}
+        {(download.error ?? ask.error) && <ErrorText>{((download.error ?? ask.error) as Error).message}</ErrorText>}
+        {asking && (
+          <Button
+            variant="primary"
+            size="lg"
+            disabled={!library || ask.isPending || item.requested || item.downloading}
+            onPress={() => ask.mutate()}
+            icon={<Send size={18} color={tokens['on-accent']} />}
+          >
+            {item.requested ? 'Requested' : item.downloading ? 'Downloading' : ask.isPending ? 'Asking…' : 'Request'}
+          </Button>
+        )}
+        {may === 'download' && (
           <Button
             variant="primary"
             size="lg"
