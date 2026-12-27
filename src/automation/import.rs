@@ -39,6 +39,7 @@ async fn fail(state: &AppState, id: i64, why: &str) -> anyhow::Result<()> {
         .await?;
 
     state.events.send(Event::DownloadsChanged);
+    state.events.send(Event::RequestsChanged);
     Ok(())
 }
 
@@ -178,6 +179,7 @@ async fn run(state: &Arc<AppState>, id: i64) -> anyhow::Result<()> {
                     .await?;
                     state.scanner.request(library_name);
                     state.events.send(Event::DownloadsChanged);
+                    state.events.send(Event::RequestsChanged);
                     announce_direct_ready(state, library_name, direct_title, media_poster.as_deref()).await;
                     return Ok(());
                 },
@@ -344,6 +346,7 @@ async fn run(state: &Arc<AppState>, id: i64) -> anyhow::Result<()> {
         return Ok(());
     }
     if show.is_none() {
+        state.events.send(Event::RequestsChanged);
         if placed.new_video {
             announce_direct_ready(state, library_name, direct_title, media_poster.as_deref()).await;
         }
@@ -642,7 +645,7 @@ async fn announce_direct_ready(state: &AppState, library_name: &str, title: &str
     .await;
 }
 
-fn target_folder(root: &Path, title: &str) -> anyhow::Result<PathBuf> {
+pub(crate) fn target_folder(root: &Path, title: &str) -> anyhow::Result<PathBuf> {
     let name = naming::sanitize(title);
     let name = name.trim_start_matches(|c: char| c == '.' || c.is_whitespace()).trim_end();
     if name.is_empty() {

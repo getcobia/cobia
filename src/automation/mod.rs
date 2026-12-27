@@ -33,6 +33,7 @@ use crate::state::AppState;
 pub struct Automation {
     pub engine: engine::Engine,
     pub sources: Sources,
+    pub offers: media::Offers,
     importing: Mutex<HashSet<i64>>,
     wake: Notify,
 }
@@ -42,6 +43,7 @@ impl Automation {
         Ok(Self {
             engine: engine::Engine::start(config)?,
             sources: Sources::new(),
+            offers: Default::default(),
             importing: Default::default(),
             wake: Notify::new(),
         })

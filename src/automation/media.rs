@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use std::sync::LazyLock;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use async_graphql::Enum;
 use regex::Regex;
@@ -35,6 +36,39 @@ impl AddMediaKind {
             "music" => Some(Self::Music),
             _ => None,
         }
+    }
+}
+
+/// Something Add media offered, as it can be asked for.
+#[derive(Debug, Clone)]
+pub struct Offer {
+    pub kind: AddMediaKind,
+    pub title: String,
+    pub year: Option<i64>,
+    pub poster: Option<String>,
+    pub overview: Option<String>,
+    pub release: Release,
+}
+
+/// What Add media offered lately, by its `id`, so what's asked for is known to be from a source.
+#[derive(Default)]
+pub struct Offers(Mutex<HashMap<String, Arc<Offer>>>);
+
+impl Offers {
+    const MOST: usize = 10_000;
+
+    pub fn keep(&self, offers: impl IntoIterator<Item = (String, Offer)>) {
+        let mut kept = self.0.lock().unwrap();
+
+        if kept.len() > Self::MOST {
+            kept.clear();
+        }
+
+        kept.extend(offers.into_iter().map(|(id, offer)| (id, Arc::new(offer))));
+    }
+
+    pub fn get(&self, id: &str) -> Option<Arc<Offer>> {
+        self.0.lock().unwrap().get(id).cloned()
     }
 }
 
