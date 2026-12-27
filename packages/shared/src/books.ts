@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // A book as both readers show it (the server's /api/books/:id/content), and
 // where someone is in it. Positions count characters of text, so the same
-// one lands on the same sentence on any screen and at any size.
+// one lands on the same sentence on any screen and at any size. In a comic
+// (comics.ts) they count pages.
 
 export const BOLD = 1
 export const ITALIC = 2
@@ -26,11 +27,15 @@ export type Block = {
   /** An image's path in the book, under the book's `files`. */
   src?: string
   alt?: string
+  /** An image's size in pixels, when it's known. */
+  w?: number
+  h?: number
 }
 
 export type Chapter = { title: string; block: number; at: number; depth: number }
 
-export type BookDocument = { length: number; chapters: Chapter[]; blocks: Block[]; supplements?: Block[][] }
+/** `rtl`: read right to left, as manga are. */
+export type BookDocument = { length: number; chapters: Chapter[]; blocks: Block[]; rtl?: boolean; supplements?: Block[][] }
 
 /** Internal links number supplementary files after the main blocks. Stop at the file boundary. */
 export function supplementAt(doc: BookDocument, block: number): Block[] | null {
@@ -286,6 +291,13 @@ export function inOrder<B extends Shelved>(books: B[]): B[] {
 
 export function sameSeries(a: string | null | undefined, b: string | null | undefined): boolean {
   return !!a && !!b && a.toLowerCase() === b.toLowerCase()
+}
+
+/** The book numbered after `book` in its series, if there's one. */
+export function nextInSeries<B extends Shelved & { id: number }>(book: B, books: B[]): B | null {
+  const at = book.seriesIndex
+  if (at == null) return null
+  return inOrder(books.filter((b) => b.id !== book.id && sameSeries(b.series, book.series) && b.seriesIndex != null && b.seriesIndex > at))[0] ?? null
 }
 
 /** Books as they're shelved: a series with two or more of them is one stack, where the first of them is. */
