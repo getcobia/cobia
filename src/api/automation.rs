@@ -1267,7 +1267,7 @@ async fn decide_approval(
     let result = sqlx::query(
         "UPDATE requests SET state = 'approved', series_id = ?1,
              library = COALESCE(?2, (SELECT library FROM series WHERE id = ?1), library), decided_at = ?3, decided_by = ?4
-         WHERE id = ? AND state = 'pending'",
+         WHERE id = ?5 AND state = 'pending'",
     )
     .bind(series_id)
     .bind(library)
