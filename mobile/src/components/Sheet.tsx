@@ -102,7 +102,7 @@ function Body({ open, onClose, onClosed, inset = GUTTER, children }: Props & { o
               <View className="items-center pb-2 pt-2">
                 <View className="h-1 w-9 rounded-full bg-line-strong" />
               </View>
-              <View style={{ paddingHorizontal: inset, paddingBottom: insets.bottom + 12 }}>{children}</View>
+              <View style={{ paddingLeft: inset + insets.left, paddingRight: inset + insets.right, paddingBottom: insets.bottom + 12 }}>{children}</View>
             </Animated.View>
           </GestureDetector>
         </KeyboardAvoidingView>

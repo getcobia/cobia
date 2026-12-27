@@ -101,6 +101,6 @@ export const setBrightness = (level: number | null) => Player.setBrightness(leve
 /** Hides the system bars (a swipe brings them back for a while). */
 export const setImmersive = (on: boolean) => Player.setImmersive(on)
 
-/** `landscape` and `portrait` follow the sensor within them; `locked` keeps the current one; `default` is the app's. */
-export type Orientation = 'landscape' | 'portrait' | 'locked' | 'default'
+/** `landscape` and `portrait` follow the sensor within them; `free` follows it as the system's auto-rotate has it; `locked` keeps the current one; `default` is the app's. */
+export type Orientation = 'landscape' | 'portrait' | 'free' | 'locked' | 'default'
 export const setOrientation = (orientation: Orientation) => Player.setOrientation(orientation)

@@ -55,11 +55,12 @@ class SubtitlesRecord : Record {
   @Field val headers: Map<String, String> = emptyMap()
 }
 
-/** The orientations the player asks for; `default` gives the app's own back. */
+/** The orientations the player and the comic reader ask for; `default` gives the app's own back. */
 private val ORIENTATIONS = mapOf(
   "landscape" to ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
   "portrait" to ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT,
   "locked" to ActivityInfo.SCREEN_ORIENTATION_LOCKED,
+  "free" to ActivityInfo.SCREEN_ORIENTATION_USER,
 )
 
 @UnstableApi

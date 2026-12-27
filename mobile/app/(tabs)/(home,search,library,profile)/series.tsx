@@ -35,7 +35,7 @@ export default function SeriesScreen() {
   useArrived(!!data)
   const books = useMemo(() => inOrder((data ?? []).filter((b) => b.series?.toLowerCase() === name.toLowerCase())), [data, name])
   const renderItem = useCallback(
-    ({ item }: { item: BookCard }) => <BookTile book={item} width={width} name={volume(item.seriesIndex) ?? item.title} label={progress(item) ?? 'Not started'} />,
+    ({ item }: { item: BookCard }) => <BookTile book={item} width={width} name={volume(item.seriesIndex, item.format) ?? item.title} label={progress(item) ?? 'Not started'} />,
     [width],
   )
 
@@ -92,7 +92,7 @@ export default function SeriesScreen() {
           )}
           <View className="mt-6">
             <Button variant="primary" size="lg" fit onPress={() => read(current.id)} icon={<BookOpen size={18} color={tokens['on-accent']} />}>
-              {[started ? 'Continue' : done === books.length ? 'Read again' : 'Read', volume(current.seriesIndex)].filter(Boolean).join(' ')}
+              {[started ? 'Continue' : done === books.length ? 'Read again' : 'Read', volume(current.seriesIndex, current.format)].filter(Boolean).join(' ')}
             </Button>
           </View>
         </View>

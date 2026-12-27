@@ -125,8 +125,8 @@ export function byline(authors: string[]): string {
   return `${authors[0]} and ${authors.length - 1} others`
 }
 
-/** "Book 3", or "3.5" for the books between books. */
-export function volume(index: number | null | undefined): string | null {
+/** "Book 3", or "3.5" for the books between books; "#3" for a comic, which may be a volume, an issue or a chapter. */
+export function volume(index: number | null | undefined, format?: BookCard['format']): string | null {
   if (index == null) return null
-  return `Book ${Number.isInteger(index) ? index : index.toFixed(1)}`
+  return `${format === 'CBZ' ? '#' : 'Book '}${Number.isInteger(index) ? index : index.toFixed(1)}`
 }
