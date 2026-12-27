@@ -1028,14 +1028,14 @@ async fn requests(ctx: &Context<'_>, id: Option<i64>) -> ApiResult<Vec<Request>>
             },
         };
 
-        let title_obj = match item {
-            Some(i) => Title::load(state, &access, i).await?,
-            None => None,
+        let (download, book, imported_item) = match download_id {
+            Some(download) => media_requests::outcome(state, user, download).await?,
+            None => (None, None, None),
         };
 
-        let (download, book) = match download_id {
-            Some(download) => media_requests::outcome(state, user, download).await?,
-            None => (None, None),
+        let title_obj = match item.or(imported_item) {
+            Some(i) => Title::load(state, &access, i).await?,
+            None => None,
         };
 
         out.push(Request {
@@ -1057,7 +1057,7 @@ async fn requests(ctx: &Context<'_>, id: Option<i64>) -> ApiResult<Vec<Request>>
             decided_at,
             have: progress.map(|p| p.0),
             aired: progress.map(|p| p.1),
-            release: release.map(|r| r.0.into()),
+            release: release.map(|r| RequestedRelease::for_user(r.0, user)),
             download,
             book,
         });
@@ -1275,11 +1275,13 @@ async fn approve(state: &Arc<AppState>, id: i64, admin: Option<i64>, library: Op
         return Err(ApiError::conflict("this request has already been decided"));
     }
 
+    let original_library = req_library.clone();
     let library = library.or(req_library).ok_or_else(|| ApiError::bad_request("pick a library for it"))?;
 
     if let Some(release) = release {
         let kind = AddMediaKind::parse(&kind).ok_or_else(|| ApiError::bad_request("unknown media type"))?;
-        let asked = media_requests::Asked { id, user, library, kind, title, poster, release: release.0 };
+        let asked =
+            media_requests::Asked { id, user, library, original_library, kind, title, poster, release: release.0 };
         media_requests::approve(state, asked, admin).await?;
         state.events.send(Event::RequestDecided { request_id: id, approved: true });
         return Ok(());

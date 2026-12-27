@@ -39,9 +39,10 @@ pub struct RequestedRelease {
     page: Option<String>,
 }
 
-impl From<Release> for RequestedRelease {
-    fn from(r: Release) -> Self {
-        Self { title: r.title, source: r.source, size: r.size, page: r.page }
+impl RequestedRelease {
+    pub(super) fn for_user(r: Release, user: &User) -> Self {
+        let page = (user.permissions.manage_shows || user.permissions.downloads).then_some(r.page).flatten();
+        Self { title: r.title, source: r.source, size: r.size, page }
     }
 }
 
@@ -149,6 +150,7 @@ pub(super) struct Asked {
     pub id: i64,
     pub user: i64,
     pub library: String,
+    pub original_library: Option<String>,
     pub kind: AddMediaKind,
     pub title: String,
     pub poster: Option<String>,
@@ -158,7 +160,7 @@ pub(super) struct Asked {
 /// Approves a request for a release and starts its download. It's approved first, so that it can't
 /// be decided twice, and waits to be decided again if the download can't start.
 pub(super) async fn approve(state: &Arc<AppState>, asked: Asked, admin: Option<i64>) -> ApiResult<()> {
-    let Asked { id, user, library, kind, title, poster, release } = asked;
+    let Asked { id, user, library, original_library, kind, title, poster, release } = asked;
     managed(&library_for(state, &library, kind)?)?;
     decide_approval(&mut *state.db.acquire().await?, id, admin, None, Some(&library)).await?;
 
@@ -185,9 +187,10 @@ pub(super) async fn approve(state: &Arc<AppState>, asked: Asked, admin: Option<i
         },
         Err(e) => {
             sqlx::query(
-                "UPDATE requests SET state = 'pending', decided_at = NULL, decided_by = NULL
+                "UPDATE requests SET state = 'pending', library = ?, decided_at = NULL, decided_by = NULL
                  WHERE id = ? AND state = 'approved'",
             )
+            .bind(&original_library)
             .bind(id)
             .execute(&state.db)
             .await?;
@@ -196,12 +199,12 @@ pub(super) async fn approve(state: &Arc<AppState>, asked: Asked, admin: Option<i
     }
 }
 
-/// How the download of what was asked for is going, and the book it became.
+/// How the download of what was asked for is going, and the book or title it became.
 pub(super) async fn outcome(
     state: &AppState,
     user: &User,
     download: i64,
-) -> ApiResult<(Option<RequestedDownload>, Option<BookView>)> {
+) -> ApiResult<(Option<RequestedDownload>, Option<BookView>, Option<i64>)> {
     type Row = (String, String, String, Option<String>, Option<String>, Option<String>);
     let row: Option<Row> = sqlx::query_as(
         "SELECT hash, state, import_state, target_library, media_kind, media_title FROM downloads WHERE id = ?",
@@ -209,7 +212,7 @@ pub(super) async fn outcome(
     .bind(download)
     .fetch_optional(&state.db)
     .await?;
-    let Some((hash, current, imported, library, kind, title)) = row else { return Ok((None, None)) };
+    let Some((hash, current, imported, library, kind, title)) = row else { return Ok((None, None, None)) };
 
     let progress = match (imported.as_str(), current.as_str()) {
         ("done" | "partial", _) => RequestProgress::Ready,
@@ -221,13 +224,31 @@ pub(super) async fn outcome(
         _ => state.automation.engine.status(&hash).map_or(0.0, |s| f64::from(s.progress)),
     };
 
-    let book = match (progress, library.zip(title)) {
-        (RequestProgress::Ready, Some((library, title))) if kind.as_deref() == Some("book") => {
-            imported_book(state, user, &library, &title).await?
+    let (book, item) = match (progress, library.zip(title), kind.as_deref()) {
+        (RequestProgress::Ready, Some((library, title)), Some("book")) => {
+            (imported_book(state, user, &library, &title).await?, None)
         },
-        _ => None,
+        (RequestProgress::Ready, Some((library, title)), Some("show" | "movie")) => {
+            (None, imported_item(state, &library, &title).await?)
+        },
+        _ => (None, None),
     };
-    Ok((Some(RequestedDownload { state: progress, progress: share }), book))
+    Ok((Some(RequestedDownload { state: progress, progress: share }), book, item))
+}
+
+async fn imported_item(state: &AppState, library: &str, title: &str) -> ApiResult<Option<i64>> {
+    let config = state.config.current();
+    let Some(root) = config.library(library).and_then(|l| l.resolved_path(state.config.config_dir()).ok()) else {
+        return Ok(None);
+    };
+    let Ok(folder) = automation::import::target_folder(&root, title) else { return Ok(None) };
+
+    let id: Option<i64> = sqlx::query_scalar("SELECT id FROM items WHERE library = ?1 AND path = ?2 LIMIT 1")
+        .bind(library)
+        .bind(folder.to_string_lossy().as_ref())
+        .fetch_optional(&state.db)
+        .await?;
+    Ok(id)
 }
 
 /// The first of the books that came in last under `title`, as the importer files them.
@@ -240,7 +261,7 @@ async fn imported_book(state: &AppState, user: &User, library: &str, title: &str
     let within = format!("{}{}", folder.display(), std::path::MAIN_SEPARATOR);
 
     let id: Option<i64> = sqlx::query_scalar(
-        "SELECT id FROM books WHERE library = ? AND substr(path, 1, length(?2)) = ?2
+        "SELECT id FROM books WHERE library = ?1 AND substr(path, 1, length(?2)) = ?2
          ORDER BY added_at DESC, series_index, sort_title LIMIT 1",
     )
     .bind(library)

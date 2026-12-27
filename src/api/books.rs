@@ -476,8 +476,8 @@ async fn picture(
 
     let cache = resource_cache(b, revision)?;
     let dir = state.paths.cache_dir().join("pages");
-    let data = small_page(&dir, b, name, size).await?.ok_or_else(|| ApiError::not_found("page"))?;
-    let mime = crate::library::served_type(FsPath::new("page.jpg"), &data);
+    let data = small_page(&dir, b, name.clone(), size).await?.ok_or_else(|| ApiError::not_found("page"))?;
+    let mime = crate::library::served_type(FsPath::new(&name), &data);
     Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, cache.into())], data).into_response())
 }
 
@@ -487,6 +487,8 @@ static SCALING: Semaphore = Semaphore::const_new(3);
 /// A comic's page made about `size` pixels wide (in steps, so screens share them), kept in `dir`
 /// once it's been made.
 async fn small_page(dir: &FsPath, b: &BookRow, name: String, size: u32) -> ApiResult<Option<Vec<u8>>> {
+    const MAX_SCALE_PIXELS: u64 = 100_000_000;
+
     let size = size.clamp(64, 2048).next_multiple_of(64);
     let key = hex::encode(&Sha256::digest(format!("{}\0{}\0{name}", b.path, reader_revision(b)))[..12]);
     let file = dir.join(format!("{key}-{size}"));
@@ -496,28 +498,51 @@ async fn small_page(dir: &FsPath, b: &BookRow, name: String, size: u32) -> ApiRe
     }
 
     let _permit = SCALING.acquire().await.map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    if let Ok(data) = tokio::fs::read(&file).await {
+        return Ok(Some(data));
+    }
+
     let book = PathBuf::from(&b.path);
 
     let made = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<Vec<u8>>> {
-        let Some(page) = comic::page(&book, &name) else { return Ok(None) };
-        let part = file.with_extension(format!("{}.part", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(file.parent().unwrap_or(&file))?;
-        std::fs::write(&part, &page)?;
+        struct TempPart(Option<PathBuf>);
+        impl Drop for TempPart {
+            fn drop(&mut self) {
+                if let Some(p) = self.0.take() {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
 
-        let data = match crate::media::thumb::picture(&part, size as i32) {
+        let Some(page) = comic::page(&book, &name) else { return Ok(None) };
+        let Some((w, h)) = comic::dimensions(&page) else { return Ok(Some(page)) };
+
+        if u64::from(w) * u64::from(h) > MAX_SCALE_PIXELS {
+            tracing::debug!("skipping scaling of {w}x{h} page {name} in {}", book.display());
+            return Ok(Some(page));
+        }
+
+        let part_path = file.with_extension(format!("{}.part", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(file.parent().unwrap_or(&file))?;
+        let mut part = TempPart(Some(part_path));
+        std::fs::write(part.0.as_ref().unwrap(), &page)?;
+
+        let data = match crate::media::thumb::picture(part.0.as_ref().unwrap(), size as i32) {
             Ok(Some(small)) => small,
             Ok(None) => page,
             Err(e) => {
                 tracing::debug!("scaling {name} in {}: {e:#}", book.display());
-                page
+                return Ok(Some(page));
             },
         };
 
-        let kept = std::fs::write(&part, &data).and_then(|()| std::fs::rename(&part, &file));
+        let kept = std::fs::write(part.0.as_ref().unwrap(), &data)
+            .and_then(|()| std::fs::rename(part.0.as_ref().unwrap(), &file));
 
-        if let Err(e) = kept {
-            let _ = std::fs::remove_file(&part);
-            tracing::debug!("keeping {}: {e}", file.display());
+        match kept {
+            Ok(()) => part.0 = None,
+            Err(e) => tracing::debug!("keeping {}: {e}", file.display()),
         }
 
         Ok(Some(data))

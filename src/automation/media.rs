@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use async_graphql::Enum;
@@ -52,7 +52,13 @@ pub struct Offer {
 
 /// What Add media offered lately, by its `id`, so what's asked for is known to be from a source.
 #[derive(Default)]
-pub struct Offers(Mutex<HashMap<String, Arc<Offer>>>);
+pub struct Offers(Mutex<OffersInner>);
+
+#[derive(Default)]
+struct OffersInner {
+    by_id: HashMap<String, Arc<Offer>>,
+    order: VecDeque<String>,
+}
 
 impl Offers {
     const MOST: usize = 10_000;
@@ -60,15 +66,20 @@ impl Offers {
     pub fn keep(&self, offers: impl IntoIterator<Item = (String, Offer)>) {
         let mut kept = self.0.lock().unwrap();
 
-        if kept.len() > Self::MOST {
-            kept.clear();
+        for (id, offer) in offers {
+            if kept.by_id.insert(id.clone(), Arc::new(offer)).is_none() {
+                kept.order.push_back(id);
+            }
         }
 
-        kept.extend(offers.into_iter().map(|(id, offer)| (id, Arc::new(offer))));
+        while kept.by_id.len() > Self::MOST {
+            let Some(oldest) = kept.order.pop_front() else { break };
+            kept.by_id.remove(&oldest);
+        }
     }
 
     pub fn get(&self, id: &str) -> Option<Arc<Offer>> {
-        self.0.lock().unwrap().get(id).cloned()
+        self.0.lock().unwrap().by_id.get(id).cloned()
     }
 }
 

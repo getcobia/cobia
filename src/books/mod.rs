@@ -208,8 +208,7 @@ pub fn cover(path: &Path) -> Option<(String, Vec<u8>)> {
         },
         Format::Txt => None,
         Format::Comic => {
-            let name = comic::cover(path)?;
-            let data = comic::page(path, &name)?;
+            let (name, data) = comic::cover(path)?;
             Some((served_type(Path::new(&name), &data), data))
         },
     }

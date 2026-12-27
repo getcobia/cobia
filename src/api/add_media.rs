@@ -550,6 +550,7 @@ pub async fn browse(
     if !user.permissions.manage_shows && !user.permissions.downloads {
         for item in &mut items {
             item.link.clear();
+            item.page = None;
         }
     }
 

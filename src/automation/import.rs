@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use std::collections::HashSet;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -168,7 +169,13 @@ async fn run(state: &Arc<AppState>, id: i64) -> anyhow::Result<()> {
                 Ok(f) => f,
                 Err(e) => return fail(state, id, &format!("{e:#}")).await,
             };
-            match extract_book_archives(save_path, &files, &folder) {
+            let save = save_path.to_path_buf();
+            let entries = files.clone();
+            let extracted = tokio::task::spawn_blocking(move || extract_book_archives(&save, &entries, &folder))
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|r| r);
+            match extracted {
                 Ok(extracted) if extracted > 0 => {
                     sqlx::query(
                         "UPDATE downloads SET import_state = 'done', import_mode = 'copy', imported_at = ?, import_error = NULL WHERE id = ?",
@@ -204,11 +211,31 @@ async fn run(state: &Arc<AppState>, id: i64) -> anyhow::Result<()> {
             crate::config::LibraryKind::Music => AddMediaKind::Music,
             crate::config::LibraryKind::Video => AddMediaKind::Movie,
         });
-        library.resolved_path(state.config.config_dir()).and_then(|root| match kind {
-            AddMediaKind::Book => book_plan(&root, direct_title, save_path, &files, &mut unreadable),
-            AddMediaKind::Music => music_plan(&root, direct_title, save_path, &files),
-            AddMediaKind::Show | AddMediaKind::Movie => direct_video_plan(&root, direct_title, save_path, &files),
-        })
+        match library.resolved_path(state.config.config_dir()) {
+            Ok(root) => match kind {
+                AddMediaKind::Book => {
+                    let title = direct_title.to_string();
+                    let save = save_path.to_path_buf();
+                    let entries = files.clone();
+                    match tokio::task::spawn_blocking(move || {
+                        let mut unreadable = Vec::new();
+                        let plan = book_plan(&root, &title, &save, &entries, &mut unreadable);
+                        (plan, unreadable)
+                    })
+                    .await
+                    {
+                        Ok((plan, bad)) => {
+                            unreadable = bad;
+                            plan
+                        },
+                        Err(e) => Err(e.into()),
+                    }
+                },
+                AddMediaKind::Music => music_plan(&root, direct_title, save_path, &files),
+                AddMediaKind::Show | AddMediaKind::Movie => direct_video_plan(&root, direct_title, save_path, &files),
+            },
+            Err(e) => Err(e),
+        }
     };
     let plan = match planned {
         Ok(p) => p,
@@ -696,6 +723,33 @@ fn book_plan(
     Ok(out)
 }
 
+fn unique_dest(folder: &Path, name: &str) -> PathBuf {
+    let first = folder.join(name);
+    if !first.exists() {
+        return first;
+    }
+
+    let lower = name.to_ascii_lowercase();
+    let (stem, ext) = if lower.ends_with(".fb2.zip") {
+        (&name[..name.len() - 8], ".fb2.zip".to_string())
+    } else {
+        let path = Path::new(name);
+        match (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|e| e.to_str())) {
+            (Some(s), Some(e)) => (s, format!(".{e}")),
+            _ => (name, String::new()),
+        }
+    };
+
+    for n in 2.. {
+        let candidate = folder.join(format!("{stem} ({n}){ext}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+
+    unreachable!()
+}
+
 /// Takes the books out of the archives in a download. One with only a comic's pages in it is a
 /// comic already, under another name.
 fn extract_book_archives(
@@ -719,24 +773,39 @@ fn extract_book_archives(
         let before = extracted;
 
         for i in 0..archive.len() {
-            let Ok(mut entry) = archive.by_index(i) else { continue };
+            let Ok(entry) = archive.by_index(i) else { continue };
             let Some(enclosed) = entry.enclosed_name() else { continue };
             let max = match BookFormat::of(&enclosed) {
                 Some(BookFormat::Comic) => MAX_COMIC_ENTRY,
                 Some(_) => MAX_BOOK_ENTRY,
                 None => continue,
             };
-            if entry.is_dir() || entry.size() > max {
+            if entry.is_dir() {
                 continue;
             }
             let Some(name) = safe_file_name(&enclosed) else { continue };
-            let dest = folder.join(&name);
+            if entry.size() > max {
+                bail!("{name} unpacks to more than {} MB", max >> 20);
+            }
+            let dest = unique_dest(folder, &name);
             if !dest.starts_with(folder) {
                 continue;
             }
             std::fs::create_dir_all(folder)?;
             let mut out = std::fs::File::create(&dest)?;
-            std::io::copy(&mut entry, &mut out)?;
+            let written = match std::io::copy(&mut entry.take(max + 1), &mut out) {
+                Ok(n) => n,
+                Err(e) => {
+                    drop(out);
+                    let _ = std::fs::remove_file(&dest);
+                    return Err(e.into());
+                },
+            };
+            if written > max {
+                drop(out);
+                let _ = std::fs::remove_file(&dest);
+                bail!("{name} unpacks to more than {} MB", max >> 20);
+            }
             extracted += 1;
         }
 
@@ -744,9 +813,12 @@ fn extract_book_archives(
             && let Some(name) = safe_file_name(&rel.with_extension("cbz"))
             && crate::books::comic::open(&full, false).is_ok()
         {
-            std::fs::create_dir_all(folder)?;
-            std::fs::copy(&full, folder.join(name))?;
-            extracted += 1;
+            let dest = unique_dest(folder, &name);
+            if dest.starts_with(folder) {
+                std::fs::create_dir_all(folder)?;
+                std::fs::copy(&full, dest)?;
+                extracted += 1;
+            }
         }
     }
 

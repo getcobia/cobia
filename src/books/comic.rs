@@ -113,9 +113,23 @@ pub fn page(path: &Path, name: &str) -> Option<Vec<u8>> {
     pages(&zip).iter().any(|p| p == name).then(|| read(&mut zip, name))?
 }
 
-/// Where the picture on the cover is, without reading the pages.
-pub fn cover(path: &Path) -> Option<String> {
-    open(path, false).ok()?.meta.cover
+/// The cover's name and bytes, reading the archive once.
+pub fn cover(path: &Path) -> Option<(String, Vec<u8>)> {
+    let mut zip = archive(path).ok()?;
+    let pages = pages(&zip);
+    let first = pages.first()?;
+    let described = info_file(&zip)
+        .and_then(|name| read(&mut zip, &name))
+        .map(|xml| info(&super::fb2::text_of(&xml)).pages)
+        .unwrap_or_default();
+    let name = described
+        .iter()
+        .find(|p| p.kind.as_deref() == Some("FrontCover"))
+        .and_then(|p| pages.get(p.image))
+        .unwrap_or(first)
+        .clone();
+    let data = read(&mut zip, &name)?;
+    Some((name, data))
 }
 
 fn names<R: Read + Seek>(zip: &ZipArchive<R>) -> Vec<String> {
@@ -184,7 +198,7 @@ fn is_strip(webtoon: bool, sizes: &[(u32, u32)]) -> bool {
     heights.len() >= 6 && heights.len() * 4 > sizes.len() * 3 && at(9) > at(1) * 1.5
 }
 
-fn dimensions(head: &[u8]) -> Option<(u32, u32)> {
+pub(crate) fn dimensions(head: &[u8]) -> Option<(u32, u32)> {
     let number = |at: usize| Some(u32::from_be_bytes(head.get(at..at + 4)?.try_into().ok()?));
 
     // AVIF keeps each picture's size in an `ispe` box, a grid's tiles as well as the whole of it.
@@ -192,6 +206,7 @@ fn dimensions(head: &[u8]) -> Option<(u32, u32)> {
         let boxes = head.windows(4).enumerate().filter(|(_, w)| *w == b"ispe").map(|(i, _)| i);
         return boxes
             .filter_map(|i| number(i + 8).zip(number(i + 12)))
+            .filter(|&(w, h)| w > 0 && h > 0)
             .max_by_key(|&(w, h)| u64::from(w) * u64::from(h));
     }
 
@@ -637,6 +652,20 @@ pub(crate) mod tests {
         }
         assert_eq!(dimensions(&avif), Some((1400, 2000)));
         assert_eq!(dimensions(b"not a picture"), None);
+    }
+
+    #[test]
+    fn malformed_zero_height_avif_is_ignored() {
+        let mut avif = b"\0\0\0\x1cftypavif\0\0\0\0".to_vec();
+        avif.extend(b"\0\0\0\x14ispe\0\0\0\0");
+        avif.extend(1400u32.to_be_bytes());
+        avif.extend(0u32.to_be_bytes());
+        assert_eq!(dimensions(&avif), None);
+
+        let xml = b"<ComicInfo><Genre>Webtoon</Genre></ComicInfo>".to_vec();
+        let c = read_as("/x/Strip.cbz", &[("ComicInfo.xml", xml), ("01.avif", avif)]).unwrap();
+        assert_eq!((c.document.blocks[0].w, c.document.blocks[0].h), (None, None));
+        assert!(c.document.strip);
     }
 
     #[test]
