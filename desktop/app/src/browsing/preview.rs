@@ -22,6 +22,7 @@ pub fn prepare(app: &mut App, scene: &str, style: crate::ui::Style, custom: bool
         "wanted" => Route::Wanted,
         "downloads" => Route::Downloads,
         "offline" => Route::Offline,
+        "comic" | "comic-pages" | "comic-settings" | "comic-end" => Route::Read(21, None),
         "notifications" | "search" => Route::Home,
         _ => return false,
     };
@@ -133,6 +134,9 @@ pub fn prepare(app: &mut App, scene: &str, style: crate::ui::Style, custom: bool
     }
     if matches!(scene, "offline" | "title") {
         crate::offline::preview(app);
+    }
+    if scene.starts_with("comic") {
+        app.books.preview(scene);
     }
     true
 }

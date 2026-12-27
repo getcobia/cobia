@@ -112,6 +112,16 @@ pub fn virtual_poster_grid<'a, Message: 'a>(
     caption_height: f32,
     card: impl Fn(usize) -> Element<'a, Message> + 'a,
 ) -> Element<'a, Message> {
+    virtual_grid(count, caption_height, false, card)
+}
+
+/// [`virtual_poster_grid`], each row from the right when it's `rtl`.
+pub fn virtual_grid<'a, Message: 'a>(
+    count: usize,
+    caption_height: f32,
+    rtl: bool,
+    card: impl Fn(usize) -> Element<'a, Message> + 'a,
+) -> Element<'a, Message> {
     let card = std::rc::Rc::new(card);
     responsive(move |size| {
         let columns = (((size.width + 20.0) / 172.0).floor() as usize).max(1);
@@ -121,7 +131,7 @@ pub fn virtual_poster_grid<'a, Message: 'a>(
             let card = card.clone();
             super::visible::deferred(height, move || {
                 Row::with_children((0..columns).map(|c| {
-                    let i = r * columns + c;
+                    let i = r * columns + if rtl { columns - 1 - c } else { c };
                     if i < count {
                         container(card(i)).width(Length::Fill).boxed()
                     } else {

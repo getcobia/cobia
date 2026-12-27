@@ -104,7 +104,9 @@ fn screen(app: &App) -> Element<'_, Message> {
     let in_room = (matches!(route, Route::Together(_)) && app.together.is_some())
         || (matches!(route, Route::Listen(_)) && app.music.room_code.is_some());
     let signed_in = app.session.screen == crate::session::Screen::Ready || in_room;
-    let focus = route.is_focus() || (matches!(route, Route::Read(..)) && app.books.focused) || !signed_in;
+    let focus = route.is_focus()
+        || (matches!(route, Route::Read(..)) && (app.books.focused || app.books.paged()))
+        || !signed_in;
 
     let base: Element<'_, Message> = if !signed_in {
         app.session.view()
@@ -186,7 +188,7 @@ fn chrome<'a>(app: &'a App, base: Element<'a, Message>, focus: bool, look: &Look
                 && player.clipping.is_none()
         })
         .map_or(1.0, |player| if look.reduce_motion { f32::from(player.show_chrome()) } else { player.chrome_alpha() });
-    let hidden = alpha == 0.0;
+    let hidden = alpha == 0.0 || matches!(app.history.current().route, Route::Read(..)) && app.books.bare();
     if !hidden && let Some(pill) = app.chrome.pill(Side::Right, look, alpha) {
         layers.push(
             container(pill.map(Message::Chrome))
@@ -458,7 +460,9 @@ fn page<'a>(app: &'a App, look: &Look) -> Element<'a, Message> {
     }
     if matches!(app.history.current().route, Route::Book(_) | Route::Read(..)) {
         let generation = app.session.generation;
-        return crate::books::view(&app.books, matches!(app.history.current().route, Route::Read(..)), look)
+        let reading = matches!(app.history.current().route, Route::Read(..));
+        let insets = (app.chrome.pill_clearance(Side::Left), app.chrome.pill_clearance(Side::Right));
+        return crate::books::view(&app.books, reading, insets, look)
             .map(move |message| Message::Books(generation, message))
             .boxed();
     }

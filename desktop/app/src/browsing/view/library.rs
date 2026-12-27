@@ -236,7 +236,7 @@ pub(super) fn books<'a>(b: &'a Browsing, name: &str, series: Option<&str>, look:
                             } else {
                                 "Read"
                             },
-                            current.series_index.map(|n| format!(" volume {n}")).unwrap_or_default()
+                            current.volume().map(|v| format!(" {}", v.to_lowercase())).unwrap_or_default()
                         ),
                         look
                     )
@@ -265,9 +265,7 @@ pub(super) fn books<'a>(b: &'a Browsing, name: &str, series: Option<&str>, look:
         book_tile(
             b,
             book,
-            series
-                .map(str::to_owned)
-                .or_else(|| if volume { book.series_index.map(|n| format!("Volume {n}")) } else { None }),
+            series.map(str::to_owned).or_else(|| if volume { book.volume() } else { None }),
             series.map(|_| format!("{} books", members.len())),
             route,
             &l,

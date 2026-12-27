@@ -3,6 +3,7 @@
 //! Native book details, character-based reading positions, and quotes.
 
 mod article;
+pub mod comic;
 pub mod model;
 mod view;
 
@@ -36,7 +37,6 @@ pub struct Detail {
     pub language: Option<String>,
     pub isbn: Option<String>,
     pub genres: Vec<String>,
-    pub format: String,
     pub chapter_count: usize,
     pub pages: Option<f64>,
     pub rating: Option<f64>,
@@ -71,6 +71,10 @@ impl Quote {
 #[derive(Deserialize)]
 struct BookData {
     book: Option<Detail>,
+}
+#[derive(Deserialize)]
+struct Shelf {
+    books: Vec<crate::browsing::model::Book>,
 }
 
 #[derive(Debug, Clone)]
@@ -110,6 +114,7 @@ pub enum Message {
     Changed(i64, Result<(), api::Error>),
     Back,
     Go(Route),
+    Comic(comic::Message),
 }
 
 pub struct Books {
@@ -145,6 +150,10 @@ pub struct Books {
     loading: bool,
     reading: bool,
     pointer: Instant,
+    pub comic: Option<comic::Comic>,
+    /// Whether what's being read is a comic, kept while its next one loads.
+    paged: bool,
+    pub fullscreen: bool,
 }
 impl Default for Books {
     fn default() -> Self {
@@ -186,6 +195,9 @@ impl Default for Books {
             loading: false,
             reading: false,
             pointer: Instant::now(),
+            comic: None,
+            paged: false,
+            fullscreen: false,
         }
     }
 }
@@ -203,7 +215,17 @@ impl Books {
     }
 
     pub fn animating(&self) -> bool {
-        self.focused && !self.idle()
+        self.focused && !self.idle() || self.comic.as_ref().is_some_and(comic::Comic::animating)
+    }
+
+    /// Whether a comic has the whole window.
+    pub fn paged(&self) -> bool {
+        self.reading && self.paged
+    }
+
+    /// Whether the window's controls are in the way of the pages.
+    pub fn bare(&self) -> bool {
+        self.comic.as_ref().is_some_and(|comic| !comic.bars() && !comic.ended && !comic.grid)
     }
 
     pub fn quotes(&self) -> &[Quote] {
@@ -217,20 +239,41 @@ impl Books {
             _ => (None, false, None),
         };
         if !reading && self.reading {
+            // The book's page shows where it's been read to: once that's saved, or now if it is.
+            let saved = self.position == self.known;
             self.flush(effects);
+            if saved && id == self.id {
+                self.reload(effects);
+            }
             self.focused = false;
+            if self.comic.take().is_some() && self.fullscreen {
+                effects.push(Effect::Window(crate::chrome::Action::Fullscreen(false)));
+            }
         }
         self.reading = reading;
         if self.generation != generation || self.id != id {
             self.flush(effects);
             let size = self.text_size;
-            *self = Self { generation, id, api: Some(api.clone()), text_size: size, reading, ..Self::default() };
+            let (paged, fullscreen) = (self.paged && reading, self.fullscreen);
+            *self = Self {
+                generation,
+                id,
+                api: Some(api.clone()),
+                text_size: size,
+                reading,
+                paged,
+                fullscreen,
+                ..Self::default()
+            };
             if id.is_some() {
                 self.reload(effects);
             }
         }
         if reading && self.detail.is_some() && self.document.is_none() && !self.loading && self.error.is_none() {
             self.load_document(effects);
+        }
+        if reading && self.paged && self.comic.is_none() {
+            self.open_comic(effects);
         }
         if self.quote_anchor != quote {
             self.quote_anchor = quote;
@@ -292,6 +335,83 @@ impl Books {
             .await;
             Message::Document(id, result)
         });
+    }
+
+    fn open_comic(&mut self, effects: &mut Vec<Effect>) {
+        let (Some(book), Some(document)) = (self.detail.clone(), self.document.as_ref()) else { return };
+        let kept = if cfg!(test) { None } else { crate::paths::config_dir().map(|dir| dir.join("comics.json")) };
+        let card = &book.card;
+        self.comic = Some(comic::Comic::new(card.id, card.series.as_deref(), document, self.position, kept));
+        if let (Some(_), Some(api)) = (&card.series, self.api.clone()) {
+            self.request(effects, async move {
+                let library = book.card.library.clone();
+                let books = api.request_data::<api::ReaderShelf, Shelf>(api::reader_shelf::Variables { library }).await;
+                let next = books.ok().and_then(|shelf| comic::model::next_in_series(&book.card, shelf.books));
+                Message::Comic(comic::Message::Next(next))
+            });
+        }
+    }
+
+    fn update_comic(&mut self, message: comic::Message, effects: &mut Vec<Effect>) -> Option<Route> {
+        let comic = self.comic.as_mut()?;
+        if let comic::Message::Next(Some(next)) = &message
+            && let Some(cover) = next.cover.clone()
+        {
+            self.fetch_image("next".into(), cover, effects);
+            return self.comic.as_mut().and_then(|comic| comic.update(message)).and(None);
+        }
+        let opened = matches!(message, comic::Message::Grid(true)).then(|| comic::view::grid_offset(comic));
+        let out = comic.update(message);
+        // Nothing's been laid out to be on the last page of until it knows how much room it has.
+        let position = (comic.room.width > 0.0).then(|| comic.position());
+        if let Some(y) = opened {
+            effects.push(Effect::Operate(Box::new(operation::scrollable::scroll_to(
+                comic::GRID.into(),
+                AbsoluteOffset { x: None, y: Some(y) },
+                Animation::Instant,
+            ))));
+        }
+        self.fetch_pages(effects);
+        if let Some(position) = position {
+            self.save_position(position, effects);
+        }
+        match out {
+            Some(comic::Out::Fullscreen) => {
+                effects.push(Effect::Window(crate::chrome::Action::Fullscreen(!self.fullscreen)));
+                None
+            },
+            Some(comic::Out::Leave(route)) => Some(route),
+            None => None,
+        }
+    }
+
+    fn fetch_pages(&mut self, effects: &mut Vec<Effect>) {
+        let (Some(comic), Some(api), Some(book)) = (&mut self.comic, self.api.clone(), self.detail.clone()) else {
+            return;
+        };
+        let wants: Vec<_> = comic
+            .wants()
+            .into_iter()
+            .map(|want| {
+                let page = match &want {
+                    comic::Want::Page { page, .. } | comic::Want::Thumb { page, .. } => *page,
+                };
+                (model::file_url(&book.files, &comic.pages[page].src), want)
+            })
+            .collect();
+        for (path, want) in wants {
+            let api = api.clone();
+            self.request(effects, async move {
+                Message::Comic(match want {
+                    comic::Want::Page { page, width, bytes } => {
+                        comic::Message::Picture(page, comic::load::page(&api, &path, width, bytes).await)
+                    },
+                    comic::Want::Thumb { page, width } => {
+                        comic::Message::Thumb(page, comic::load::thumb(&api, &path, width).await)
+                    },
+                })
+            });
+        }
     }
 
     fn scroll(&self, y: f32, effects: &mut Vec<Effect>) {
@@ -371,6 +491,7 @@ impl Books {
                     if let Some(path) = &book.card.cover {
                         self.fetch_image("cover".into(), path.clone(), effects);
                     }
+                    self.paged = book.card.is_comic();
                     self.detail = Some(book);
                     self.error = None;
                 },
@@ -593,6 +714,7 @@ impl Books {
                 self.known = usize::MAX;
                 self.notice = Some(format!("Progress wasn't saved: {}", error.message));
             },
+            Message::Saved(_, _, Ok(())) if !self.reading => self.reload(effects),
             Message::Saved(_, _, _) => {},
             Message::Changed(_, result) => {
                 self.busy = false;
@@ -617,6 +739,7 @@ impl Books {
             },
             Message::Back => return self.id.map(|id| Route::Book(id as u64)),
             Message::Go(route) => return Some(route),
+            Message::Comic(message) => return self.update_comic(message, effects),
         }
         None
     }
@@ -639,6 +762,9 @@ impl Books {
         if modifiers.control() || modifiers.alt() || modifiers.logo() {
             return None;
         }
+        if self.paged() {
+            return self.comic.as_ref()?.key(key, modifiers, self.fullscreen).map(Message::Comic);
+        }
         match key.as_ref() {
             Key::Character("f" | "F") => Some(Message::Focus),
             Key::Named(key::Named::Escape) if self.supplement.is_some() => Some(Message::CloseSupplement),
@@ -658,6 +784,36 @@ impl Books {
             Key::Named(key::Named::End) => self.document.as_ref().map(|doc| Message::Jump(doc.length)),
             _ => None,
         }
+    }
+}
+
+#[cfg(debug_assertions)]
+impl Books {
+    /// A comic being read, for the snapshot renderer.
+    pub fn preview(&mut self, scene: &str) {
+        let blocks = (0..18).map(|at| serde_json::json!({"k":"img","at":at,"src":"page","w":1000,"h":1500}));
+        let document: Document = serde_json::from_value(serde_json::json!({
+            "length": 18, "rtl": true, "blocks": blocks.collect::<Vec<_>>(),
+            "chapters": [{"title":"Chapter 1: The harbour","block":1,"at":1,"depth":0},{"title":"Chapter 2: Every light is a name","block":9,"at":9,"depth":0}],
+        }))
+        .expect("preview comic");
+        let mut comic = comic::Comic::preview(&document, 5, |i| crate::ui::gallery::artwork(i as u32));
+        match scene {
+            "comic-pages" => _ = comic.update(comic::Message::Grid(true)),
+            "comic-settings" => _ = comic.update(comic::Message::Menu(Some(comic::Menu::Settings))),
+            "comic-end" => _ = comic.update(comic::Message::Go(usize::MAX)),
+            _ => {},
+        }
+        let card = serde_json::json!({"id":21,"library":"Books","title":"Paper Lanterns, Vol. 1","authors":["Mira Vale"],"series":"Paper Lanterns","seriesIndex":1,"format":"CBZ","length":18});
+        self.detail = Some(Arc::new(serde_json::from_value(card.clone()).expect("preview book")));
+        let mut next = card;
+        next["title"] = "Paper Lanterns, Vol. 2".into();
+        comic.update(comic::Message::Next(serde_json::from_value(next).ok()));
+        self.images.insert("next".into(), crate::ui::gallery::artwork(4));
+        self.id = Some(21);
+        self.reading = true;
+        self.paged = true;
+        self.comic = Some(comic);
     }
 }
 
@@ -709,6 +865,38 @@ mod tests {
         books.update(Message::Follow(0), &mut effects);
         assert_eq!(books.position, 0);
         assert_eq!(books.supplement, None);
+    }
+
+    #[test]
+    fn a_comic_takes_the_window_and_saves_the_page_it_is_on() {
+        let mut books = Books::default();
+        let api = Api::new("http://localhost:9876/".parse().unwrap(), None).unwrap();
+        let mut effects = vec![];
+        let route = Route::Read(1, None);
+        books.follow(0, &route, &api, &mut effects);
+        assert!(!books.paged());
+        let card = crate::browsing::model::Book { id: 1, format: "CBZ".into(), length: 6, ..Default::default() };
+        books.update(Message::Detail(1, Ok(Arc::new(Detail { card, ..Detail::default() }))), &mut effects);
+        assert!(books.paged());
+        let pages = (0..6).map(|at| serde_json::json!({"k":"img","at":at,"src":"p.jpg","w":700,"h":1000}));
+        let doc = serde_json::json!({"length":6,"chapters":[],"blocks":pages.collect::<Vec<_>>()});
+        books.update(Message::Document(1, Ok(Arc::new(serde_json::from_value(doc).unwrap()))), &mut effects);
+        books.follow(0, &route, &api, &mut effects);
+
+        let room = comic::Message::Room(iced_core::Size::new(800.0, 900.0), 1.0);
+        books.update(Message::Comic(room), &mut effects);
+        assert_eq!((books.position, books.known), (0, 0));
+        let right = Key::Named(key::Named::ArrowRight);
+        let turn = books.key(&right, Modifiers::empty()).unwrap();
+        books.update(turn, &mut effects);
+        assert_eq!(books.position, 1);
+
+        books.fullscreen = true;
+        effects.clear();
+        books.follow(0, &Route::Book(1), &api, &mut effects);
+        assert!(books.comic.is_none() && !books.paged() && books.known == 1);
+        assert!(effects.iter().any(|e| matches!(e, Effect::Window(crate::chrome::Action::Fullscreen(false)))));
+        assert!(books.key(&right, Modifiers::empty()).is_some());
     }
 
     #[test]

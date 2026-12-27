@@ -305,10 +305,24 @@ pub struct Book {
     pub authors: Vec<String>,
     pub series: Option<String>,
     pub series_index: Option<f64>,
+    pub format: String,
+    /// Characters, or pages in a comic.
+    pub length: i64,
     pub year: Option<i64>,
     pub cover: Option<String>,
     pub reading: Option<Reading>,
     pub added_at: i64,
+}
+impl Book {
+    pub fn is_comic(&self) -> bool {
+        self.format == "CBZ"
+    }
+
+    /// Which of its series it is: "Book 3", or "#3" for a comic, which may be a volume, an issue
+    /// or a chapter.
+    pub fn volume(&self) -> Option<String> {
+        self.series_index.map(|n| if self.is_comic() { format!("#{n}") } else { format!("Book {n}") })
+    }
 }
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]

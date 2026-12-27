@@ -12,7 +12,12 @@ use crate::ui::controls::{button, icon_button, input, panel};
 use crate::ui::icon::{Icon, icon};
 use crate::ui::text::{self as ty, text};
 
-pub fn view<'a>(books: &'a Books, reading: bool, look: &Look) -> Element<'a, Message> {
+pub fn view<'a>(books: &'a Books, reading: bool, insets: (f32, f32), look: &Look) -> Element<'a, Message> {
+    if reading && let (Some(comic), Some(book)) = (&books.comic, &books.detail) {
+        let cover = books.images.get(if comic.next.is_some() { "next" } else { "cover" });
+        let notice = books.notice.as_deref();
+        return super::comic::view::view(comic, book, cover, notice, insets, books.fullscreen, look);
+    }
     let Some(book) = &books.detail else {
         return container(
             column![
@@ -30,6 +35,7 @@ pub fn view<'a>(books: &'a Books, reading: bool, look: &Look) -> Element<'a, Mes
         } else {
             container(icon(Icon::BookOpen, 48.0).color(look.ink_3)).width(180).height(270).center_y(270).boxed()
         };
+        let comic = book.card.is_comic();
         let finished = book.card.reading.as_ref().is_some_and(|r| r.finished);
         let progress = book.card.reading.as_ref().map_or(0, |r| (r.progress * 100.0).floor() as usize);
         let mut actions = row![
@@ -60,7 +66,7 @@ pub fn view<'a>(books: &'a Books, reading: bool, look: &Look) -> Element<'a, Mes
         if let Some(series) = &book.card.series {
             info = info.push(
                 text(
-                    format!("{series}{}", book.card.series_index.map_or(String::new(), |n| format!(" · Book {n}"))),
+                    [Some(series.clone()), book.card.volume()].into_iter().flatten().collect::<Vec<_>>().join(" · "),
                     ty::SM,
                     look.ink_2,
                 )
@@ -76,11 +82,12 @@ pub fn view<'a>(books: &'a Books, reading: bool, look: &Look) -> Element<'a, Mes
             book.publisher.clone(),
             book.published.clone().or_else(|| book.card.year.map(|n| n.to_string())),
             book.language.clone(),
-            Some(book.format.clone()),
-            Some(format!("{} chapters", book.chapter_count)),
+            Some(if comic { "Comic book".into() } else { book.card.format.clone() }),
+            (book.chapter_count > 0)
+                .then(|| format!("{} chapter{}", book.chapter_count, if book.chapter_count == 1 { "" } else { "s" })),
             Some(format!("{:.1} MB", book.size as f64 / 1_000_000.0)),
             book.isbn.as_ref().map(|n| format!("ISBN {n}")),
-            book.pages.map(|n| format!("{n:.0} pages")),
+            if comic { Some(book.card.length as f64) } else { book.pages }.map(|n| format!("{n:.0} pages")),
             book.rating.map(|n| format!("Rating {n}")),
         ]
         .into_iter()
@@ -94,19 +101,27 @@ pub fn view<'a>(books: &'a Books, reading: bool, look: &Look) -> Element<'a, Mes
             info = info.push(button("View source", look).plain().on_press(Message::Link(url.clone())).boxed());
         }
         if progress > 0 {
-            info = info.push(text(format!("{progress}% read"), ty::SM, look.ink_2).boxed());
+            let read = match &book.card.reading {
+                Some(reading) if comic && !finished => {
+                    format!("Page {} of {}", reading.position as i64 + 1, book.card.length)
+                },
+                _ => format!("{progress}% read"),
+            };
+            info = info.push(text(read, ty::SM, look.ink_2).boxed());
         }
-        let body = column![
+        let mut body = column![
             button("Back to library", look)
                 .plain()
                 .on_press(Message::Go(Route::Library(book.card.library.clone())))
                 .boxed(),
             row![cover, info.width(Fill)].spacing(32),
-            quotes(books, look)
         ]
         .spacing(28)
         .padding(32)
         .width(Fill.max(1120));
+        if !comic {
+            body = body.push(quotes(books, look));
+        }
         return scrollable(container(body).center_x(Fill)).height(Fill).boxed();
     }
     let pct = books.document.as_ref().map_or(0, |doc| model::percent(books.position, doc.length));
