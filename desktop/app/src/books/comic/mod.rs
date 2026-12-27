@@ -12,13 +12,12 @@ pub mod view;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iced_core::keyboard::{Key, Modifiers, key};
 use iced_core::{Point, Size, Vector};
 use iced_widget::image::Handle;
-use load::Loaded;
+use load::{Had, Loaded};
 use model::{Appearance, Chosen, Kept, Layout, Page, Prefs};
 use scrubber::Hover;
 
@@ -36,6 +35,10 @@ const LINE: f32 = 0.35;
 const AFTER: f32 = 420.0;
 /// Pages kept on either side of the one being read.
 const KEEP: usize = 8;
+/// How many screens past the one on it a strip's pages are got.
+const AHEAD: usize = 6;
+/// How long a picture may take to get to the GPU, with nothing drawn for it until it has.
+const UPLOAD: Duration = Duration::from_millis(600);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Menu {
@@ -104,8 +107,10 @@ impl Zoom {
 #[derive(Default)]
 pub struct Picture {
     pub handle: Option<Handle>,
+    /// What it was drawn as before, and until when that's kept.
+    prior: Option<(Handle, Instant)>,
     /// As it came, to draw it again at another size.
-    bytes: Option<Arc<Vec<u8>>>,
+    had: Had,
     /// How many pixels wide it's drawn, and is in the file.
     width: u32,
     full: u32,
@@ -113,9 +118,17 @@ pub struct Picture {
     pub failed: bool,
 }
 
+impl Picture {
+    /// What's drawn for it, the last on top.
+    pub fn layers(&self) -> impl Iterator<Item = &Handle> {
+        let prior = self.prior.as_ref().filter(|(_, until)| Instant::now() < *until).map(|(handle, _)| handle);
+        prior.into_iter().chain(&self.handle)
+    }
+}
+
 /// A picture to get: a page this many pixels wide, or a small one of it.
 pub enum Want {
-    Page { page: usize, width: u32, bytes: Option<Arc<Vec<u8>>> },
+    Page { page: usize, width: u32, had: Had },
     Thumb { page: usize, width: u32 },
 }
 
@@ -473,12 +486,13 @@ impl Comic {
         picture.pending = false;
         let Ok(loaded) = result else {
             picture.failed = picture.handle.is_none();
+            picture.had.rough = None;
             return;
         };
         picture.width = loaded.width;
         picture.full = loaded.full.0;
-        picture.handle = Some(loaded.handle);
-        picture.bytes = Some(loaded.bytes);
+        picture.prior = picture.handle.replace(loaded.handle).map(|handle| (handle, Instant::now() + UPLOAD));
+        picture.had = Had { bytes: Some(loaded.bytes), rough: loaded.rough };
         let (w, h) = loaded.full;
         if let Some(p) = self.pages.get_mut(page)
             && !p.known
@@ -508,7 +522,9 @@ impl Comic {
                 let away = (top - self.y - self.room.height).max(self.y - bottom).max(0.0);
                 (away / self.room.height.max(1.0)).ceil() as usize
             };
-            near.extend(self.strip_pages().map(|(i, top, bottom)| (far(top, bottom), i, width)).filter(|n| n.0 < 3));
+            near.extend(
+                self.strip_pages().map(|(i, top, bottom)| (far(top, bottom), i, width)).filter(|n| n.0 < AHEAD),
+            );
             near.sort_by_key(|n| n.0);
         } else {
             for (tier, n, zoom) in [(0, 0, self.zoom.z), (1, 1, 1.0), (1, -1, 1.0), (2, 2, 1.0), (2, 3, 1.0)] {
@@ -518,32 +534,40 @@ impl Comic {
             }
         }
         let laid_out: HashSet<usize> = near.iter().map(|n| n.1).collect();
-        let mut waiting = None;
+        let (mut waiting, mut small) = (None, Vec::new());
         for (tier, page, width) in near {
             if waiting.is_some_and(|w| w < tier) {
                 break;
             }
             let width = ((width * self.scale).round() as u32).max(1);
             let picture = self.pictures.entry(page).or_default();
+            picture.prior.take_if(|(_, until)| *until <= Instant::now());
             // Drawn again only when it'd look different: blurred if it's too small, rough if far
             // too big.
             let sharp = picture.width >= picture.full || picture.width as f32 >= width as f32 * 0.98;
-            let fits = picture.handle.is_some() && sharp && picture.width as f32 <= width as f32 * 1.6;
+            let fits = picture.handle.is_some()
+                && picture.had.rough.is_none()
+                && sharp
+                && picture.width as f32 <= width as f32 * 1.6;
             if picture.handle.is_none() && !picture.failed {
                 waiting.get_or_insert(tier);
             }
             if picture.pending || picture.failed || fits {
                 continue;
             }
+            // A small one is here sooner, to show in the meantime.
+            if picture.handle.is_none() {
+                small.push(page);
+            }
             picture.pending = true;
-            out.push(Want::Page { page, width, bytes: picture.bytes.clone() });
+            out.push(Want::Page { page, width, had: picture.had.clone() });
         }
         let here = self.page;
         self.pictures.retain(|page, picture| picture.pending || laid_out.contains(page) || page.abs_diff(here) <= KEEP);
 
         let peek =
             self.drag.or(self.hover.map(|h| h.view)).and_then(|v| self.views.get(v)).into_iter().flatten().copied();
-        let small: Vec<usize> = self.seen.drain(..).chain(peek).collect();
+        small.extend(self.seen.drain(..).chain(peek));
         for page in small {
             if page < self.pages.len() && self.asked.insert(page) {
                 let wide = if self.pages[page].is_wide() { 2.0 } else { 1.0 };
@@ -605,6 +629,8 @@ impl Comic {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
     const ROOM: Size = Size::new(1400.0, 900.0);
@@ -737,7 +763,7 @@ mod tests {
 
     fn loaded(width: u32, full: (u32, u32)) -> Loaded {
         let handle = Handle::from_rgba(1, 1, vec![0; 4]);
-        Loaded { handle, bytes: Arc::new(Vec::new()), width, full }
+        Loaded { handle, bytes: Arc::new(Vec::new()), rough: None, width, full }
     }
 
     fn asked(wants: Vec<Want>) -> Vec<(usize, u32)> {

@@ -448,8 +448,8 @@ impl Books {
             let api = api.clone();
             self.request(effects, async move {
                 Message::Comic(match want {
-                    comic::Want::Page { page, width, bytes } => {
-                        comic::Message::Picture(page, comic::load::page(&api, &path, width, bytes).await)
+                    comic::Want::Page { page, width, had } => {
+                        comic::Message::Picture(page, comic::load::page(&api, &path, width, had).await)
                     },
                     comic::Want::Thumb { page, width } => {
                         comic::Message::Thumb(page, comic::load::thumb(&api, &path, width).await)

@@ -364,12 +364,19 @@ impl Widget<Message, Theme, Renderer> for Stage<'_> {
             }
             for (page, r) in &pages {
                 let picture = comic.pictures.get(page);
-                if let Some(handle) = picture.and_then(|p| p.handle.as_ref()) {
+                let failed = picture.is_some_and(|p| p.failed);
+                renderer.fill_quad(quad(*r), look.raised);
+                // Nothing's drawn for a picture until it's on the GPU, so what's there of the page
+                // is drawn under it.
+                let small = comic.thumbs.get(page).filter(|_| !failed);
+                let mut drawn = false;
+                for handle in small.into_iter().chain(picture.into_iter().flat_map(super::Picture::layers)) {
                     renderer.draw_image(iced_core::image::Image::new(handle), *r, clip);
+                    drawn = true;
+                }
+                if drawn {
                     continue;
                 }
-                renderer.fill_quad(quad(*r), look.raised);
-                let failed = picture.is_some_and(|p| p.failed);
                 let number = page + 1;
                 let content =
                     if failed { format!("Page {number} didn't load. Click to try again.") } else { number.to_string() };
