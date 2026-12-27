@@ -53,7 +53,7 @@ export function PageImage({ src, number, style, sharp = false, onAspect }: { src
           onError={() => setState('failed')}
         />
       )}
-      {sharp && state === 'shown' && <Img src={src} contentFit="fill" transition={0} allowDownscaling={false} style={StyleSheet.absoluteFill} />}
+      {sharp && state === 'shown' && <Img src={src} contentFit="fill" transition={0} cachePolicy="disk" allowDownscaling={false} style={StyleSheet.absoluteFill} />}
       {state === 'loading' && slow && (
         <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
           <Spinner />

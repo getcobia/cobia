@@ -4,4 +4,13 @@
 
 const nothing = () => undefined
 
-module.exports = new Proxy({}, { get: (_, name) => (name === '__esModule' ? true : nothing) })
+module.exports = new Proxy(
+  {},
+  {
+    get: (_, name) => {
+      if (name === '__esModule') return true
+      if (name === 'then' || typeof name === 'symbol') return undefined
+      return nothing
+    },
+  },
+)

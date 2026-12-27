@@ -46,9 +46,13 @@ export function Scrubber({
   const { tokens } = useTheme()
   const [w, setW] = useState(0)
   const under = (x: number) => viewAlong(x / Math.max(1, w), views.length, rtl)
+  const lastView = useRef<number | null>(null)
   const move = (e: { x: number; absoluteX: number }) => {
     const view = under(e.x)
-    if (view !== drag?.view) haptic('tick')
+    if (view !== lastView.current) {
+      lastView.current = view
+      haptic('tick')
+    }
     onDrag({ view, x: e.absoluteX })
   }
   const gesture = Gesture.Pan()
@@ -57,8 +61,13 @@ export function Scrubber({
     .hitSlop({ horizontal: 12 })
     .onBegin(move)
     .onUpdate(move)
-    .onEnd((e) => onGo(under(e.x)))
-    .onFinalize(() => onDrag(null))
+    .onEnd((e, success) => {
+      if (success) onGo(under(e.x))
+    })
+    .onFinalize(() => {
+      lastView.current = null
+      onDrag(null)
+    })
   const shown = drag?.view ?? Math.min(at, views.length - 1)
   return (
     <GestureDetector gesture={gesture}>
@@ -248,11 +257,9 @@ export function Grid({ pages, chapters, url, current, rtl, onPick }: { pages: Co
     return out
   }, [pages, chapters, columns, rowHeight])
 
-  const list = useRef<FlatList<Row>>(null)
   const start = Math.max(0, rows.findIndex((r) => r.pages.includes(current[0] ?? 0)) - 1)
   return (
     <FlatList
-      ref={list}
       data={rows}
       style={{ height: height * 0.72 }}
       showsVerticalScrollIndicator={false}

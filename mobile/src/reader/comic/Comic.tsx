@@ -56,7 +56,6 @@ export function ComicReader({ book, doc, from }: { book: BookDetail; doc: BookDo
   const at = ended && !strip ? views.length : view
   const scroller = useRef<StripHandle>(null)
   const [bars, setBars] = useState(true)
-  const [drag, setDrag] = useState<Drag | null>(null)
   const [sheet, setSheet] = useState<'settings' | 'chapters' | 'pages' | null>(null)
   const url = useCallback((p: ComicPage) => fileUrl(book.files, p.src), [book.files])
 
@@ -87,7 +86,8 @@ export function ComicReader({ book, doc, from }: { book: BookDetail; doc: BookDo
     }
   }, [saver])
 
-  useEffect(() => void setImmersive(!bars), [bars])
+  const topShown = bars || (ended && !strip)
+  useEffect(() => void setImmersive(!topShown), [topShown])
   useEffect(() => {
     void setOrientation('free')
     return () => {
@@ -155,7 +155,7 @@ export function ComicReader({ book, doc, from }: { book: BookDetail; doc: BookDo
           ))}
       </BlurArea>
 
-      <Bar key={`top-${turned}`} shown={bars || (ended && !strip)} edge="top" inset={insets.top} sides={insets}>
+      <Bar key={`top-${turned}`} shown={topShown} edge="top" inset={insets.top} sides={insets}>
         <View className="h-14 flex-row items-center gap-2 px-2">
           <IconButton label="Back" size={40} onPress={() => router.back()}>
             <ArrowLeft size={22} color={tokens.ink} />
@@ -184,15 +184,21 @@ export function ComicReader({ book, doc, from }: { book: BookDetail; doc: BookDo
         </View>
       </Bar>
 
-      <Bar key={`bottom-${turned}`} shown={bars} edge="bottom" inset={insets.bottom} sides={insets}>
-        <View className="h-14 flex-row items-center gap-4 px-4">
-          <Count>{numbers[rtl ? 1 : 0]}</Count>
-          <Scrubber pages={pages} views={views} at={at} chapters={doc.chapters} rtl={rtl} drag={drag} onDrag={setDrag} onGo={go} />
-          <Count>{numbers[rtl ? 0 : 1]}</Count>
-        </View>
-      </Bar>
-
-      {drag && <Peek drag={drag} pages={pages} views={views} chapters={doc.chapters} url={url} rtl={rtl} room={size.w} bottom={insets.bottom + 68} />}
+      <BottomBar
+        turned={turned}
+        shown={bars}
+        inset={insets.bottom}
+        sides={insets}
+        numbers={numbers}
+        pages={pages}
+        views={views}
+        at={at}
+        chapters={doc.chapters}
+        url={url}
+        rtl={rtl}
+        room={size.w}
+        onGo={go}
+      />
 
       <Sheet open={sheet === 'settings'} onClose={() => setSheet(null)}>
         <ScrollView style={{ maxHeight: size.h * 0.8 }} showsVerticalScrollIndicator={false}>
@@ -235,6 +241,50 @@ export function ComicReader({ book, doc, from }: { book: BookDetail; doc: BookDo
         />
       </Sheet>
     </GlassScope>
+  )
+}
+
+function BottomBar({
+  turned,
+  shown,
+  inset,
+  sides,
+  numbers,
+  pages,
+  views,
+  at,
+  chapters,
+  url,
+  rtl,
+  room,
+  onGo,
+}: {
+  turned: boolean
+  shown: boolean
+  inset: number
+  sides: { left: number; right: number }
+  numbers: string[]
+  pages: ComicPage[]
+  views: number[][]
+  at: number
+  chapters: BookDocument['chapters']
+  url: (p: ComicPage) => string
+  rtl: boolean
+  room: number
+  onGo: (view: number) => void
+}) {
+  const [drag, setDrag] = useState<Drag | null>(null)
+  return (
+    <>
+      <Bar key={`bottom-${turned}`} shown={shown} edge="bottom" inset={inset} sides={sides}>
+        <View className="h-14 flex-row items-center gap-4 px-4">
+          <Count>{numbers[rtl ? 1 : 0]}</Count>
+          <Scrubber pages={pages} views={views} at={at} chapters={chapters} rtl={rtl} drag={drag} onDrag={setDrag} onGo={onGo} />
+          <Count>{numbers[rtl ? 0 : 1]}</Count>
+        </View>
+      </Bar>
+      {drag && <Peek drag={drag} pages={pages} views={views} chapters={chapters} url={url} rtl={rtl} room={room} bottom={inset + 68} />}
+    </>
   )
 }
 

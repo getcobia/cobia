@@ -94,6 +94,12 @@ export function Strip({
         onScrollBeginDrag={() => {
           last.current.touched = true
         }}
+        onScrollEndDrag={(e) => {
+          if (Math.abs(e.nativeEvent.velocity?.y ?? 0) < 0.05) last.current.touched = false
+        }}
+        onMomentumScrollBegin={() => {
+          last.current.touched = true
+        }}
         onMomentumScrollEnd={() => {
           last.current.touched = false
         }}

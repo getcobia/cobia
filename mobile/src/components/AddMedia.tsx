@@ -401,7 +401,7 @@ function DownloadForm({ item, libraries, may, onClose }: { item: MediaItem; libr
             )}
           </>
         )}
-        {asking && matching.length > 0 && !item.requested && (
+        {asking && matching.length > 0 && !item.inLibrary && !item.requested && (
           <Field label="A note for the admin (optional)">
             <Input value={note} onChangeText={setNote} />
           </Field>
@@ -418,11 +418,11 @@ function DownloadForm({ item, libraries, may, onClose }: { item: MediaItem; libr
           <Button
             variant="primary"
             size="lg"
-            disabled={!library || ask.isPending || item.requested || item.downloading}
+            disabled={!library || ask.isPending || item.inLibrary || item.requested || item.downloading}
             onPress={() => ask.mutate()}
             icon={<Send size={18} color={tokens['on-accent']} />}
           >
-            {item.requested ? 'Requested' : item.downloading ? 'Downloading' : ask.isPending ? 'Asking…' : 'Request'}
+            {item.inLibrary ? 'In your library' : item.requested ? 'Requested' : item.downloading ? 'Downloading' : ask.isPending ? 'Asking…' : 'Request'}
           </Button>
         )}
         {may === 'download' && (
