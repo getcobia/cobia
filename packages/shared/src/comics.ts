@@ -32,14 +32,9 @@ export function isWide(p: ComicPage): boolean {
   return aspectOf(p) > 1.15
 }
 
-/** Drawn to be scrolled through: a good part of its pages are far taller than paper is. */
-export function isStrip(pages: ComicPage[]): boolean {
-  return pages.filter((p) => aspectOf(p) < 0.45).length * 3 > pages.length
-}
-
-/** What suits a comic until someone chooses otherwise; `wide` is a screen with room for two pages. */
-export function defaultPrefs(doc: BookDocument, pages: ComicPage[], wide: boolean): ComicPrefs {
-  return { layout: isStrip(pages) ? 'strip' : wide ? 'double' : 'single', rtl: !!doc.rtl, cover: true }
+/** How a comic is read until someone chooses otherwise. */
+export function defaultPrefs(doc: BookDocument): ComicPrefs {
+  return { layout: doc.strip ? 'strip' : 'single', rtl: false, cover: true }
 }
 
 /** What a comic's choices are kept under: its series, or itself when it's in none. */
@@ -85,6 +80,12 @@ export function positionAt(views: number[][], view: number, length: number): num
 /** The page a saved position opens on: the end is the last page. */
 export function pageAt(position: number, count: number): number {
   return Math.max(0, Math.min(count - 1, Math.floor(position)))
+}
+
+/** The pages of a comic its own page shows: `most` of them, from a little before the one it's at. */
+export function previewsOf(page: number, count: number, most = 24): number[] {
+  const from = Math.max(0, Math.min(page - 2, count - most))
+  return Array.from({ length: Math.min(most, count) }, (_, i) => from + i)
 }
 
 /** "12", or "12–13" for two pages side by side, counted from 1. */

@@ -34,8 +34,8 @@ export type Block = {
 
 export type Chapter = { title: string; block: number; at: number; depth: number }
 
-/** `rtl`: read right to left, as manga are. */
-export type BookDocument = { length: number; chapters: Chapter[]; blocks: Block[]; rtl?: boolean; supplements?: Block[][] }
+/** `strip`: pages drawn to be scrolled through as one, as webtoons are. */
+export type BookDocument = { length: number; chapters: Chapter[]; blocks: Block[]; strip?: boolean; supplements?: Block[][] }
 
 /** Internal links number supplementary files after the main blocks. Stop at the file boundary. */
 export function supplementAt(doc: BookDocument, block: number): Block[] | null {
@@ -298,6 +298,17 @@ export function nextInSeries<B extends Shelved & { id: number }>(book: B, books:
   const at = book.seriesIndex
   if (at == null) return null
   return inOrder(books.filter((b) => b.id !== book.id && sameSeries(b.series, book.series) && b.seriesIndex != null && b.seriesIndex > at))[0] ?? null
+}
+
+/** What else there is to read beside a book: the rest of its series, or more by whoever wrote it, or just more of its library. */
+export function related<B extends Shelved & { id: number; library: string; authors: string[] }>(book: B, all: B[]): { title: string; books: B[] } | null {
+  const others = all.filter((b) => b.id !== book.id)
+  const [author] = book.authors
+  const series = others.filter((b) => sameSeries(b.series, book.series))
+  if (series.length) return { title: `More in ${book.series}`, books: series }
+  const by = author ? others.filter((b) => b.authors.includes(author)) : []
+  if (by.length) return { title: `More by ${author}`, books: by }
+  return others.length ? { title: `More in ${book.library}`, books: others } : null
 }
 
 /** Books as they're shelved: a series with two or more of them is one stack, where the first of them is. */

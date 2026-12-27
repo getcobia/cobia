@@ -2,11 +2,11 @@
 
 import { expect, test } from 'bun:test'
 import type { BookDocument } from './books'
-import { nextInSeries } from './books'
-import { type ComicPage, alongOf, aspectOf, defaultPrefs, isStrip, pageAt, pageLabel, pagesOf, positionAt, prefsKey, tapZone, viewAlong, viewOf, viewsOf } from './comics'
+import { nextInSeries, related } from './books'
+import { type ComicPage, alongOf, aspectOf, defaultPrefs, pageAt, pageLabel, pagesOf, positionAt, prefsKey, previewsOf, tapZone, viewAlong, viewOf, viewsOf } from './comics'
 
 const page = (w = 1000, h = 1500): ComicPage => ({ src: `${w}x${h}.jpg`, w, h })
-const book = (pages: ComicPage[], rtl?: boolean): BookDocument => ({ length: pages.length, chapters: [], rtl, blocks: pages.map((p, at) => ({ k: 'img', at, ...p })) })
+const book = (pages: ComicPage[], strip?: boolean): BookDocument => ({ length: pages.length, chapters: [], strip, blocks: pages.map((p, at) => ({ k: 'img', at, ...p })) })
 const double = (pages: ComicPage[], cover = true) => viewsOf(pages, { layout: 'double', cover })
 
 test('pages are the document’s pictures', () => {
@@ -55,19 +55,30 @@ test('a scrubber runs the way the book does', () => {
   expect(alongOf(0, 1, false)).toBe(0)
 })
 
-test('webtoons open as a strip, and the rest as fits the screen', () => {
-  const tall = page(800, 9000)
-  expect(isStrip([page(), tall, tall])).toBe(true)
-  expect(isStrip([page(), page(), page(), tall])).toBe(false)
-  expect(isStrip([])).toBe(false)
-  expect(defaultPrefs(book([tall, tall]), [tall, tall], true).layout).toBe('strip')
-  expect(defaultPrefs(book([page()], true), [page()], true)).toEqual({ layout: 'double', rtl: true, cover: true })
-  expect(defaultPrefs(book([page()]), [page()], false)).toEqual({ layout: 'single', rtl: false, cover: true })
+test('webtoons open as a strip, and the rest a page at a time from left to right', () => {
+  expect(defaultPrefs(book([page()], true))).toEqual({ layout: 'strip', rtl: false, cover: true })
+  expect(defaultPrefs(book([page()]))).toEqual({ layout: 'single', rtl: false, cover: true })
 })
 
 test('choices are kept for a series', () => {
   expect(prefsKey({ id: 4, series: 'Paper Lanterns' })).toBe(prefsKey({ id: 9, series: 'paper lanterns' }))
   expect(prefsKey({ id: 4, series: null })).not.toBe(prefsKey({ id: 9 }))
+})
+
+test('previews start a little before the page read, and fill up at the end', () => {
+  expect(previewsOf(0, 3)).toEqual([0, 1, 2])
+  expect(previewsOf(9, 100, 4)).toEqual([7, 8, 9, 10])
+  expect(previewsOf(99, 100, 4)).toEqual([96, 97, 98, 99])
+  expect(previewsOf(0, 0)).toEqual([])
+})
+
+test('what else there is comes from the series, then the author, then the library', () => {
+  const one = (id: number, series: string | null, author?: string) => ({ id, series, library: 'Comics', authors: author ? [author] : [] })
+  const all = [one(1, 'Lanterns', 'Vale'), one(2, 'lanterns', 'Vale'), one(3, null, 'Vale'), one(4, null)]
+  const ids = (id: number) => related(all[id - 1], all)?.books.map((b) => b.id)
+  expect([ids(1), ids(3), ids(4)]).toEqual([[2], [1, 2], [1, 2, 3]])
+  expect(related(all[3], all)?.title).toBe('More in Comics')
+  expect(related(all[0], [all[0]])).toBeNull()
 })
 
 test('labels and taps', () => {
