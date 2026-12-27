@@ -154,7 +154,8 @@ async fn run(state: &Arc<AppState>, id: i64) -> anyhow::Result<()> {
     let save_path = Path::new(&save_path);
     let direct_title = media_title.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or(&name);
 
-    // Book archives (.zip containing epub/fb2/txt) are extracted directly into the library folder.
+    // Book archives (.zip containing epub/fb2/txt/cbz) are extracted directly into the library
+    // folder.
     if series_id.is_none() && movie_id.is_none() && direct_kind == Some(AddMediaKind::Book) {
         let root = match library.resolved_path(state.config.config_dir()) {
             Ok(r) => r,
@@ -180,7 +181,7 @@ async fn run(state: &Arc<AppState>, id: i64) -> anyhow::Result<()> {
                     announce_direct_ready(state, library_name, direct_title, media_poster.as_deref()).await;
                     return Ok(());
                 },
-                Ok(_) => return fail(state, id, "it has no supported book files (.epub, .fb2, .txt)").await,
+                Ok(_) => return fail(state, id, "it has no supported book files (.epub, .fb2, .txt, .cbz)").await,
                 Err(e) => return fail(state, id, &format!("{e:#}")).await,
             }
         }
@@ -681,7 +682,7 @@ fn book_plan(
         });
     }
     if out.is_empty() {
-        bail!("it has no supported book files (.epub, .fb2, .txt)");
+        bail!("it has no supported book files (.epub, .fb2, .txt, .cbz)");
     }
     Ok(out)
 }
@@ -692,6 +693,7 @@ fn extract_book_archives(
     folder: &Path,
 ) -> anyhow::Result<usize> {
     const MAX_BOOK_ENTRY: u64 = 256 * 1024 * 1024;
+    const MAX_COMIC_ENTRY: u64 = 4 * 1024 * 1024 * 1024;
     let mut extracted = 0usize;
     std::fs::create_dir_all(folder)?;
 
@@ -707,11 +709,13 @@ fn extract_book_archives(
 
         for i in 0..archive.len() {
             let Ok(mut entry) = archive.by_index(i) else { continue };
-            if entry.is_dir() || entry.size() > MAX_BOOK_ENTRY {
-                continue;
-            }
             let Some(enclosed) = entry.enclosed_name() else { continue };
-            if BookFormat::of(&enclosed).is_none() {
+            let max = match BookFormat::of(&enclosed) {
+                Some(BookFormat::Comic) => MAX_COMIC_ENTRY,
+                Some(_) => MAX_BOOK_ENTRY,
+                None => continue,
+            };
+            if entry.is_dir() || entry.size() > max {
                 continue;
             }
             let Some(name) = safe_file_name(&enclosed) else { continue };
@@ -973,11 +977,13 @@ mod tests {
         let root = Path::new("/test/books");
         let download = Path::new("/test/downloads");
         let file = |path: &str| libtorrent_sys::FileEntry { path: path.into(), size: 12, done: 12 };
-        let files = vec![file("Pack/Vol 01.epub"), file("Pack/Vol 02.fb2"), file("Pack/readme.nfo")];
+        let files =
+            vec![file("Pack/Vol 01.epub"), file("Pack/Vol 02.fb2"), file("Pack/Vol 03.CBZ"), file("Pack/readme.nfo")];
         let plan = book_plan(root, "Bookworm Part 1", download, &files).unwrap();
-        assert_eq!(plan.len(), 2);
+        assert_eq!(plan.len(), 3);
         assert_eq!(plan[0].to, root.join("Bookworm Part 1/Vol 01.epub"));
         assert_eq!(plan[1].to, root.join("Bookworm Part 1/Vol 02.fb2"));
+        assert_eq!(plan[2].to, root.join("Bookworm Part 1/Vol 03.CBZ"));
     }
 
     #[test]
