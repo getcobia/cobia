@@ -1080,8 +1080,9 @@ port = 3000
 # path = "~/Music"
 # kind = "music"
 #
-# Books (EPUB, FB2 and plain text) are read from the files themselves, with
-# what's missing looked up on Google Books and Open Library:
+# Books (EPUB, FB2 and plain text, and comics and manga as CBZ) are read from
+# the files themselves, with what's missing looked up on Apple Books and Open
+# Library:
 #
 # [[library]]
 # name = "Novels"
