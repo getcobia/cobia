@@ -2,7 +2,7 @@
 
 import { expect, test } from 'bun:test'
 import type { BookDocument } from './books'
-import { nextInSeries, related } from './books'
+import { currentOf, editionsOf, manyLanguages, nextInSeries, related } from './books'
 import { type ComicPage, alongOf, aspectOf, defaultPrefs, pageAt, pageLabel, pagesOf, positionAt, prefsKey, previewsOf, tapZone, viewAlong, viewOf, viewsOf } from './comics'
 
 const page = (w = 1000, h = 1500): ComicPage => ({ src: `${w}x${h}.jpg`, w, h })
@@ -79,6 +79,16 @@ test('what else there is comes from the series, then the author, then the librar
   expect([ids(1), ids(3), ids(4)]).toEqual([[2], [1, 2], [1, 2, 3]])
   expect(related(all[3], all)?.title).toBe('More in Comics')
   expect(related(all[0], [all[0]])).toBeNull()
+})
+
+test('a series in two languages is read in one of them', () => {
+  const one = (id: number, seriesIndex: number, language: string | null, finished = false) => ({ id, series: 'Lanterns', seriesIndex, language, format: 'CBZ', reading: finished ? { position: 9, finished, updatedAt: id } : null })
+  const all = [one(1, 1, 'en-US', true), one(2, 1, 'ja'), one(3, 2, 'ja'), one(4, 2, 'en'), one(5, 3, 'ja')]
+  const ids = (id: number) => editionsOf(all[id - 1], all).map((b) => b.id)
+  expect([ids(1), ids(3), ids(5)]).toEqual([[1, 2], [4, 3], []])
+  expect([nextInSeries(all[0], all)?.id, nextInSeries(all[1], all)?.id, nextInSeries(all[3], all)?.id]).toEqual([4, 3, 5])
+  expect(currentOf([all[0], all[1], all[3]]).id).toBe(4)
+  expect([manyLanguages(all), manyLanguages([all[1], all[2]])]).toEqual([true, false])
 })
 
 test('labels and taps', () => {
