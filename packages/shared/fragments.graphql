@@ -731,6 +731,7 @@ fragment BookCard on Book {
   authors
   series
   seriesIndex
+  format
   year
   cover
   length
@@ -751,7 +752,6 @@ fragment BookDetail on Book {
   language
   isbn
   genres
-  format
   chapterCount
   pages
   rating

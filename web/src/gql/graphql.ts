@@ -45,6 +45,8 @@ export type AutomationConfigInput = {
 };
 
 export type BookFormat =
+  /** Comics and manga, whose positions count pages. */
+  | 'CBZ'
   | 'EPUB'
   | 'FB2'
   | 'TXT';
@@ -759,9 +761,9 @@ export type ArtistCardFragment = { id: number, name: string, albumCount: number,
 
 export type PlaylistCardFragment = { id: number, name: string, comment: string | null, public: boolean, mine: boolean, trackCount: number, duration: number, covers: Array<string>, owner: { id: number, username: string } };
 
-export type BookCardFragment = { id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null };
+export type BookCardFragment = { id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, format: BookFormat, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null };
 
-export type BookDetailFragment = { description: string | null, publisher: string | null, published: string | null, language: string | null, isbn: string | null, genres: Array<string>, format: BookFormat, chapterCount: number, pages: number | null, rating: number | null, size: number, provider: string | null, providerUrl: string | null, fetched: boolean, coverTint: string | null, content: string, files: string, file: string, id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null };
+export type BookDetailFragment = { description: string | null, publisher: string | null, published: string | null, language: string | null, isbn: string | null, genres: Array<string>, chapterCount: number, pages: number | null, rating: number | null, size: number, provider: string | null, providerUrl: string | null, fetched: boolean, coverTint: string | null, content: string, files: string, file: string, id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, format: BookFormat, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null };
 
 export type QuoteMarkFragment = { id: number, name: string, mine: boolean, canManage: boolean, public: boolean, link: string | null, linkLive: boolean, createdAt: number, sharedAt: number | null, owner: { id: number, username: string, avatar: string | null }, source: { label: string | null }, quote: { text: string, range: { start: number, end: number } | null } | null, recipients: Array<{ user: { id: number, username: string, avatar: string | null } }> };
 
@@ -788,19 +790,19 @@ export type BooksQueryVariables = Exact<{
 }>;
 
 
-export type BooksQuery = { books: Array<{ id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null }> };
+export type BooksQuery = { books: Array<{ id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, format: BookFormat, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null }> };
 
 export type BookQueryVariables = Exact<{
   id: number;
 }>;
 
 
-export type BookQuery = { book: { description: string | null, publisher: string | null, published: string | null, language: string | null, isbn: string | null, genres: Array<string>, format: BookFormat, chapterCount: number, pages: number | null, rating: number | null, size: number, provider: string | null, providerUrl: string | null, fetched: boolean, coverTint: string | null, content: string, files: string, file: string, id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null } | null };
+export type BookQuery = { book: { description: string | null, publisher: string | null, published: string | null, language: string | null, isbn: string | null, genres: Array<string>, chapterCount: number, pages: number | null, rating: number | null, size: number, provider: string | null, providerUrl: string | null, fetched: boolean, coverTint: string | null, content: string, files: string, file: string, id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, format: BookFormat, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null } | null };
 
 export type ReadingNowQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type ReadingNowQuery = { readingNow: Array<{ id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null }>, newBooks: Array<{ library: string, books: Array<{ id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null }> }> };
+export type ReadingNowQuery = { readingNow: Array<{ id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, format: BookFormat, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null }>, newBooks: Array<{ library: string, books: Array<{ id: number, library: string, title: string, authors: Array<string>, series: string | null, seriesIndex: number | null, format: BookFormat, year: number | null, cover: string | null, length: number, addedAt: number, reading: { position: number, progress: number, finished: boolean, updatedAt: number } | null }> }> };
 
 export type SaveReadingMutationVariables = Exact<{
   id: number;
@@ -3185,6 +3187,7 @@ export const BookCardFragmentDoc = new TypedDocumentString(`
   authors
   series
   seriesIndex
+  format
   year
   cover
   length
@@ -3206,7 +3209,6 @@ export const BookDetailFragmentDoc = new TypedDocumentString(`
   language
   isbn
   genres
-  format
   chapterCount
   pages
   rating
@@ -3226,6 +3228,7 @@ export const BookDetailFragmentDoc = new TypedDocumentString(`
   authors
   series
   seriesIndex
+  format
   year
   cover
   length
@@ -3610,6 +3613,7 @@ export const BooksDocument = new TypedDocumentString(`
   authors
   series
   seriesIndex
+  format
   year
   cover
   length
@@ -3634,6 +3638,7 @@ export const BookDocument = new TypedDocumentString(`
   authors
   series
   seriesIndex
+  format
   year
   cover
   length
@@ -3653,7 +3658,6 @@ fragment BookDetail on Book {
   language
   isbn
   genres
-  format
   chapterCount
   pages
   rating
@@ -3685,6 +3689,7 @@ export const ReadingNowDocument = new TypedDocumentString(`
   authors
   series
   seriesIndex
+  format
   year
   cover
   length

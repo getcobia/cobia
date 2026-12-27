@@ -252,7 +252,7 @@ type Book {
 	genres: [String!]!
 	format: BookFormat!
 	"""
-	Characters of text, which reading positions count in.
+	Characters of text (or pages, in a comic), which reading positions count in.
 	"""
 	length: Int!
 	chapterCount: Int!
@@ -288,7 +288,8 @@ type Book {
 	"""
 	content: String!
 	"""
-	Where the pictures in `content` are, each at this followed by its `src`.
+	Where the pictures in `content` are, each at this followed by its `src`. A comic's pages can
+	be asked for smaller, `?size=` pixels wide.
 	"""
 	files: String!
 	"""
@@ -306,6 +307,10 @@ enum BookFormat {
 	EPUB
 	FB2
 	TXT
+	"""
+	Comics and manga, whose positions count pages.
+	"""
+	CBZ
 }
 
 type BookShelf {
@@ -1537,7 +1542,8 @@ type Mutation {
 	createAppPassword(name: String!): NewAppPassword!
 	deleteAppPassword(id: Int!): Boolean!
 	"""
-	Where someone is in a book, in characters of its `length`; reaching the end finishes it.
+	Where someone is in a book, in characters (or pages) of its `length`; reaching the end
+	finishes it.
 	`at` is the observation time in Unix milliseconds, defaulting to server time.
 	"""
 	saveReading(id: Int!, position: Int!, at: Int): Book!
@@ -2194,7 +2200,7 @@ type QuoteRange {
 
 type ReadingState {
 	"""
-	Characters in, of the book's `length`.
+	Characters in (or pages, in a comic), of the book's `length`.
 	"""
 	position: Int!
 	"""

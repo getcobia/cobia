@@ -232,14 +232,17 @@ export type Book = {
   fetched: Scalars['Boolean']['output'];
   /** The file as it is. */
   file: Scalars['String']['output'];
-  /** Where the pictures in `content` are, each at this followed by its `src`. */
+  /**
+   * Where the pictures in `content` are, each at this followed by its `src`. A comic's pages can
+   * be asked for smaller, `?size=` pixels wide.
+   */
   files: Scalars['String']['output'];
   format: BookFormat;
   genres: Array<Scalars['String']['output']>;
   id: Scalars['Int']['output'];
   isbn?: Maybe<Scalars['String']['output']>;
   language?: Maybe<Scalars['String']['output']>;
-  /** Characters of text, which reading positions count in. */
+  /** Characters of text (or pages, in a comic), which reading positions count in. */
   length: Scalars['Int']['output'];
   library: Scalars['String']['output'];
   /** Pages in print, when that was found online. */
@@ -266,6 +269,8 @@ export type Book = {
 };
 
 export type BookFormat =
+  /** Comics and manga, whose positions count pages. */
+  | 'CBZ'
   | 'EPUB'
   | 'FB2'
   | 'TXT';
@@ -1351,7 +1356,8 @@ export type Mutation = {
    */
   saveProgress: Video;
   /**
-   * Where someone is in a book, in characters of its `length`; reaching the end finishes it.
+   * Where someone is in a book, in characters (or pages) of its `length`; reaching the end
+   * finishes it.
    * `at` is the observation time in Unix milliseconds, defaulting to server time.
    */
   saveReading: Book;
@@ -2804,7 +2810,7 @@ export type QuoteRange = {
 
 export type ReadingState = {
   finished: Scalars['Boolean']['output'];
-  /** Characters in, of the book's `length`. */
+  /** Characters in (or pages, in a comic), of the book's `length`. */
   position: Scalars['Int']['output'];
   /** From 0 to 1. */
   progress: Scalars['Float']['output'];
