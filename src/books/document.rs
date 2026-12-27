@@ -101,9 +101,9 @@ pub struct Document {
     pub length: u64,
     pub chapters: Vec<Chapter>,
     pub blocks: Vec<Block>,
-    /// Read right to left, as manga are.
+    /// Pages drawn to be scrolled through as one long strip, as webtoons are.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub rtl: bool,
+    pub strip: bool,
     /// Link destinations continue numbering after the main blocks, one file at a time.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub supplements: Vec<Vec<Block>>,

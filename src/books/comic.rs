@@ -40,7 +40,8 @@ struct PageInfo {
 #[derive(Debug, Default)]
 struct Info {
     meta: Meta,
-    rtl: bool,
+    /// It's called a webtoon, or something else that's drawn as a long strip.
+    webtoon: bool,
     pages: Vec<PageInfo>,
 }
 
@@ -70,12 +71,14 @@ fn comic<R: Read + Seek>(mut zip: ZipArchive<R>, path: &Path, measured: bool) ->
     zip.by_name(first).with_context(|| format!("its pages can't be read ({first})"))?;
 
     let info = info_file(&zip).and_then(|name| read(&mut zip, &name)).map(|xml| info(&super::fb2::text_of(&xml)));
-    let Info { mut meta, rtl, pages: described } = info.unwrap_or_default();
+    let Info { mut meta, webtoon, pages: described } = info.unwrap_or_default();
     let said = |i: usize| described.iter().find(|p| p.image == i);
     let mut blocks = Vec::with_capacity(pages.len());
+    let mut sizes = Vec::with_capacity(pages.len());
 
     for (i, name) in pages.iter().enumerate() {
         let size = if measured { size(&mut zip, name).or_else(|| said(i)?.size) } else { None };
+        sizes.extend(size);
         blocks.push(Block::page(i as u64, name.clone(), size));
     }
 
@@ -99,7 +102,8 @@ fn comic<R: Read + Seek>(mut zip: ZipArchive<R>, path: &Path, measured: bool) ->
     let chapters =
         chapters.into_iter().map(|(title, i)| Chapter { title, block: i as u32, at: i as u64, depth: 0 }).collect();
 
-    let document = Document { length: pages.len() as u64, chapters, blocks, rtl, ..Document::default() };
+    let strip = is_strip(webtoon, &sizes);
+    let document = Document { length: pages.len() as u64, chapters, blocks, strip, ..Document::default() };
     Ok(Comic { meta, document })
 }
 
@@ -156,6 +160,28 @@ fn size<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str) -> Option<(u32, u32
     }
 
     None
+}
+
+/// Whether pages this big were drawn to be scrolled through. Webtoons are one tall picture an
+/// episode, cut into pieces as wide as each other: at panels or wherever, or by WEBTOON into
+/// 800x1280 ones. `webtoon` is whether it's called one, which printed volumes can be too.
+fn is_strip(webtoon: bool, sizes: &[(u32, u32)]) -> bool {
+    let most = |test: &dyn Fn(u32, u32) -> bool| sizes.iter().filter(|&&(w, h)| test(w, h)).count() * 2 > sizes.len();
+    let tall = sizes.iter().filter(|&&(w, h)| u64::from(w) * 100 < u64::from(h) * 45).count();
+
+    if tall * 3 > sizes.len() || most(&|w, h| (w, h) == (800, 1280)) {
+        return true;
+    }
+
+    if webtoon {
+        return !most(&|w, h| w > 1200 && (55..85).contains(&(u64::from(w) * 100 / u64::from(h))));
+    }
+
+    let Some(&(width, _)) = sizes.get(sizes.len() / 2) else { return false };
+    let mut heights: Vec<u32> = sizes.iter().filter(|s| s.0 == width).map(|s| s.1).collect();
+    heights.sort_unstable();
+    let at = |tenths: usize| f64::from(heights[(heights.len() - 1) * tenths / 10]);
+    heights.len() >= 6 && heights.len() * 4 > sizes.len() * 3 && at(9) > at(1) * 1.5
 }
 
 fn dimensions(head: &[u8]) -> Option<(u32, u32)> {
@@ -460,11 +486,11 @@ fn info(xml: &str) -> Info {
         }
     });
 
-    out.rtl = match get("manga").unwrap_or_default().to_ascii_lowercase().as_str() {
-        "yes" | "yesandrighttoleft" => true,
-        "no" => false,
-        _ => m.language.as_deref().is_some_and(|l| l.to_ascii_lowercase().starts_with("ja")),
-    };
+    out.webtoon = m.language.as_deref().is_some_and(|l| l.to_ascii_lowercase().starts_with("ko"))
+        || ["format", "genre", "tags"].iter().flat_map(|name| list(name)).any(|tag| {
+            let tag = tag.to_ascii_lowercase().replace('-', " ");
+            ["webtoon", "manhwa", "long strip"].iter().any(|word| tag.contains(word))
+        });
     out
 }
 
@@ -555,7 +581,7 @@ pub(crate) mod tests {
         assert_eq!(c.document.length, 3);
         assert_eq!(c.meta.cover.as_deref(), Some("001.PNG"));
         assert_eq!(c.meta.title, "Akira");
-        assert!(c.document.chapters.is_empty() && !c.document.rtl);
+        assert!(c.document.chapters.is_empty() && !c.document.strip);
     }
 
     #[test]
@@ -634,19 +660,27 @@ pub(crate) mod tests {
         assert_eq!(c.meta.published.as_deref(), Some("2016-08"));
         assert_eq!(c.meta.genres, ["Fantasy", "Comedy"]);
         assert_eq!(c.meta.cover.as_deref(), Some("b.png"));
-        assert!(c.document.rtl);
         assert_eq!((c.document.blocks[0].w, c.document.blocks[0].h), (Some(2), Some(3)));
         assert_eq!(chapters(&c), [("Chapter 15: Red Dragon", 1)]);
     }
 
     #[test]
-    fn manga_read_right_to_left() {
-        let rtl = |fields: &str| info(&format!("<ComicInfo>{fields}</ComicInfo>")).rtl;
-        assert!(rtl("<Manga>YesAndRightToLeft</Manga>"));
-        assert!(rtl("<Manga>Yes</Manga>"));
-        assert!(rtl("<LanguageISO>ja-JP</LanguageISO>"));
-        assert!(!rtl("<LanguageISO>ja</LanguageISO><Manga>No</Manga>"));
-        assert!(!rtl("<LanguageISO>en</LanguageISO><Manga>Unknown</Manga>"));
+    fn webtoons_are_strips() {
+        assert!(is_strip(false, &[(1000, 1500), (800, 9000), (800, 9000)]));
+        assert!(is_strip(false, &[(800, 1280), (800, 1280), (800, 1280), (800, 410)]));
+        assert!(is_strip(false, &[900, 1250, 700, 1500, 1100, 1600, 800].map(|h| (720, h))));
+        assert!(!is_strip(false, &[(1000, 1500), (1000, 1500), (1000, 1500), (800, 9000)]));
+        assert!(!is_strip(false, &[1500, 1490, 1510, 1500, 1495, 1500, 1500].map(|h| (1000, h))));
+        assert!(!is_strip(false, &[(1000, 1500); 2]) && !is_strip(false, &[]));
+
+        // Called one, but in pages as it was printed.
+        assert!(is_strip(true, &[(720, 1000); 9]) && is_strip(true, &[]));
+        assert!(!is_strip(true, &[(1400, 2000); 9]));
+
+        let called = |fields: &str| info(&format!("<ComicInfo>{fields}</ComicInfo>")).webtoon;
+        assert!(called("<Genre>Action, Webtoon</Genre>") && called("<Tags>Long-Strip; Magic</Tags>"));
+        assert!(called("<Genre>Manhwa</Genre>") && called("<LanguageISO>ko</LanguageISO>"));
+        assert!(!called("<Genre>Fantasy</Genre><LanguageISO>ja</LanguageISO><Manga>YesAndRightToLeft</Manga>"));
     }
 
     #[test]
