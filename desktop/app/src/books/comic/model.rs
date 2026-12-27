@@ -145,11 +145,16 @@ impl Kept {
     }
 
     pub fn save(&self, path: &Path) {
-        let result = path
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(path, serde_json::to_vec_pretty(self).unwrap_or_default()));
-        if let Err(error) = result {
+        let write = || -> std::io::Result<()> {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
+            let tmp = path.with_extension("json.tmp");
+            std::fs::write(&tmp, bytes)?;
+            std::fs::rename(&tmp, path)
+        };
+        if let Err(error) = write() {
             tracing::warn!("can't keep how comics are read: {error}");
         }
     }

@@ -39,9 +39,11 @@ pub fn view<'a>(
     let look = &Look { over_pages: true, ..*look };
     let still = look.reduce_motion;
     let bars = comic.bars();
+    let id = book.card.id;
+    let say = move |message| BookMessage::Comic(id, message);
     let end = end(comic, book, cover, look);
-    let stage = Stage { comic, end, look: *look }.boxed().map(BookMessage::Comic).boxed();
-    let held = |over| BookMessage::Comic(Message::Held(over));
+    let stage = Stage { comic, end, look: *look }.boxed().map(say).boxed();
+    let held = move |over| BookMessage::Comic(id, Message::Held(over));
 
     let mut top = Column::new().push(top_bar(comic, book, insets, fullscreen, look)).width(Fill);
     if let Some(notice) = notice {
@@ -55,24 +57,26 @@ pub fn view<'a>(
         );
     }
     let top = slide(top.boxed(), bars || comic.ended, Vector::new(0.0, -BAR - 8.0), still, held);
-    let dock =
-        slide(dock(comic, look).map(BookMessage::Comic).boxed(), bars, Vector::new(0.0, DOCK + 32.0), still, held);
+    let dock = slide(dock(comic, look).map(say).boxed(), bars, Vector::new(0.0, DOCK + 32.0), still, held);
     let dock = container(dock).center_x(Fill).align_bottom(Fill).padding([20, 12]);
 
     let mut layers = vec![stage, dock.boxed()];
     if let Some(peek) = peek(comic, look) {
-        layers.push(peek.map(BookMessage::Comic).boxed());
+        layers.push(peek.map(say).boxed());
     }
     layers.push(top);
     if comic.grid {
-        layers.push(grid(comic, insets, look).map(BookMessage::Comic).boxed());
+        layers.push(grid(comic, insets, look).map(say).boxed());
     }
     Stack::with_children(layers).width(Fill).height(Fill).boxed()
 }
 
+fn clear(inset: f32) -> f32 {
+    if inset > 0.0 { inset + 12.0 } else { 12.0 }
+}
+
 /// A bar across the top, as the text reader's.
 fn bar<'a>(content: Element<'a, BookMessage>, insets: (f32, f32), look: &Look) -> Element<'a, BookMessage> {
-    let clear = |inset: f32| if inset > 0.0 { inset + 12.0 } else { 12.0 };
     let content = container(content).height(BAR).center_y(BAR).padding(Padding {
         left: clear(insets.0),
         right: clear(insets.1),
@@ -125,10 +129,11 @@ fn top_bar<'a>(
     if !subtitle.is_empty() {
         titles = titles.push(truncate(subtitle, ty::XS, look.ink_2).boxed());
     }
+    let id = book.card.id;
     let content = row![
         icon_button(Icon::ChevronLeft, "Back to the book", Some(BookMessage::Back), look),
         titles.width(Fill),
-        tools.boxed().map(BookMessage::Comic)
+        tools.boxed().map(move |message| BookMessage::Comic(id, message))
     ]
     .spacing(8)
     .align_y(Alignment::Center);
@@ -173,17 +178,19 @@ fn peek<'a>(comic: &'a Comic, look: &Look) -> Option<Element<'a, Message>> {
     const HEIGHT: f32 = 160.0;
     let hover = comic.hover.filter(|_| comic.bars() && comic.menu.is_none())?;
     let view = comic.views.get(hover.view)?;
+    let mut width = 0.0;
     let mut pages: Vec<Element<'a, Message>> = view
         .iter()
-        .map(|page| {
-            let width = (comic.pages[*page].aspect * HEIGHT).clamp(48.0, 288.0);
-            match comic.thumbs.get(page) {
+        .map(|&page| {
+            let w = (comic.pages[page].aspect * HEIGHT).clamp(48.0, 288.0);
+            width += w;
+            match comic.thumbs.get(&page) {
                 Some(handle) => {
-                    image(handle.clone()).width(width).height(HEIGHT).content_fit(iced_core::ContentFit::Cover).boxed()
+                    image(handle.clone()).width(w).height(HEIGHT).content_fit(iced_core::ContentFit::Cover).boxed()
                 },
                 None => {
                     let raised = look.raised;
-                    container(space().width(width).height(HEIGHT))
+                    container(space().width(w).height(HEIGHT))
                         .style(move |_| container::Style { background: Some(raised.into()), ..Default::default() })
                         .boxed()
                 },
@@ -193,7 +200,6 @@ fn peek<'a>(comic: &'a Comic, look: &Look) -> Option<Element<'a, Message>> {
     if comic.rtl() {
         pages.reverse();
     }
-    let width: f32 = view.iter().map(|p| (comic.pages[*p].aspect * HEIGHT).clamp(48.0, 288.0)).sum();
     let mut content = column![iced_widget::Row::with_children(pages), text(label(view), ty::XS, look.ink)]
         .spacing(4)
         .align_x(Alignment::Center);
@@ -366,10 +372,17 @@ fn end<'a>(comic: &'a Comic, book: &'a Detail, cover: Option<&'a image::Handle>,
     panel(content, 24.0, look).padding(24).width(512).boxed()
 }
 
+fn chapter_starts(comic: &Comic) -> Vec<usize> {
+    let mut starts: Vec<usize> = std::iter::once(0).chain(comic.chapters.iter().map(|c| c.block)).collect();
+    starts.retain(|start| *start < comic.pages.len());
+    starts.sort_unstable();
+    starts.dedup();
+    starts
+}
+
 /// Every page small, a chapter at a time, to go straight to one.
 fn grid<'a>(comic: &'a Comic, insets: (f32, f32), look: &Look) -> Element<'a, Message> {
     let l = *look;
-    let clear = |inset: f32| if inset > 0.0 { inset + 12.0 } else { 12.0 };
     let head = row![
         text("Pages", ty::S13, look.ink).font(ty::MEDIUM),
         container(text(comic.pages.len().to_string(), ty::S13, look.ink_3)).width(Fill),
@@ -383,10 +396,7 @@ fn grid<'a>(comic: &'a Comic, insets: (f32, f32), look: &Look) -> Element<'a, Me
         ..Padding::ZERO
     });
 
-    let mut starts: Vec<usize> = std::iter::once(0).chain(comic.chapters.iter().map(|c| c.block)).collect();
-    starts.retain(|start| *start < comic.pages.len());
-    starts.sort_unstable();
-    starts.dedup();
+    let starts = chapter_starts(comic);
     let current: &[usize] = if comic.is_strip() {
         std::slice::from_ref(&comic.page)
     } else {
@@ -444,9 +454,7 @@ pub fn grid_offset(comic: &Comic) -> f32 {
     let tile = (width - 20.0 * (columns - 1) as f32) / columns as f32;
     let row = tile * 1.5 + ty::XS.line + 14.0;
     let mut y = 24.0;
-    let mut starts: Vec<usize> = std::iter::once(0).chain(comic.chapters.iter().map(|c| c.block)).collect();
-    starts.sort_unstable();
-    starts.dedup();
+    let starts = chapter_starts(comic);
     for (n, &start) in starts.iter().enumerate() {
         if comic.chapters.iter().any(|c| c.block == start) {
             y += ty::SM.line + 20.0;

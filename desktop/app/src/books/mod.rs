@@ -120,7 +120,7 @@ pub enum Message {
     Saved(i64, i64, Result<(), api::Error>),
     Changed(i64, Result<(), api::Error>),
     Back,
-    Comic(comic::Message),
+    Comic(i64, comic::Message),
 }
 
 pub struct Books {
@@ -380,12 +380,13 @@ impl Books {
         let card = &book.card;
         self.comic = Some(comic::Comic::new(card.id, card.series.as_deref(), document, self.position, kept));
         if let (Some(_), Some(api)) = (&card.series, self.api.clone()) {
+            let id = card.id;
             self.request(effects, async move {
                 let library = book.card.library.clone();
                 let books = api.request_data::<api::ReaderShelf, Shelf>(api::reader_shelf::Variables { library }).await;
                 let books = books.map(|shelf| shelf.books).unwrap_or_default();
                 let next = comic::model::next_in_series(&book.card, &books);
-                Message::Comic(comic::Message::Series(next, comic::model::editions(&book.card, &books)))
+                Message::Comic(id, comic::Message::Series(next, comic::model::editions(&book.card, &books)))
             });
         }
     }
@@ -439,7 +440,9 @@ impl Books {
     }
 
     fn fetch_pages(&mut self, effects: &mut Vec<Effect>) {
-        let (Some(comic), Some(api), Some(book)) = (&mut self.comic, self.api.clone(), self.detail.clone()) else {
+        let (Some(id), Some(comic), Some(api), Some(book)) =
+            (self.id, &mut self.comic, self.api.clone(), self.detail.clone())
+        else {
             return;
         };
         let wants: Vec<_> = comic
@@ -455,14 +458,17 @@ impl Books {
         for (path, want) in wants {
             let api = api.clone();
             self.request(effects, async move {
-                Message::Comic(match want {
-                    comic::Want::Page { page, width, had } => {
-                        comic::Message::Picture(page, comic::load::page(&api, &path, width, had).await)
+                Message::Comic(
+                    id,
+                    match want {
+                        comic::Want::Page { page, width, had } => {
+                            comic::Message::Picture(page, comic::load::page(&api, &path, width, had).await)
+                        },
+                        comic::Want::Thumb { page, width } => {
+                            comic::Message::Thumb(page, comic::load::thumb(&api, &path, width).await)
+                        },
                     },
-                    comic::Want::Thumb { page, width } => {
-                        comic::Message::Thumb(page, comic::load::thumb(&api, &path, width).await)
-                    },
-                })
+                )
             });
         }
     }
@@ -531,6 +537,7 @@ impl Books {
             | Message::Thumb(id, _, _)
             | Message::Saved(id, _, _)
             | Message::Changed(id, _)
+            | Message::Comic(id, _)
                 if Some(id) != self.id =>
             {
                 return None;
@@ -800,7 +807,7 @@ impl Books {
                 }
             },
             Message::Back => return self.id.map(|id| Route::Book(id as u64)),
-            Message::Comic(message) => return self.update_comic(message, effects),
+            Message::Comic(_, message) => return self.update_comic(message, effects),
         }
         None
     }
@@ -824,7 +831,8 @@ impl Books {
             return None;
         }
         if self.paged() {
-            return self.comic.as_ref()?.key(key, modifiers, self.fullscreen).map(Message::Comic);
+            let id = self.id?;
+            return self.comic.as_ref()?.key(key, modifiers, self.fullscreen).map(|m| Message::Comic(id, m));
         }
         match key.as_ref() {
             Key::Character("f" | "F") => Some(Message::Focus),
@@ -954,7 +962,9 @@ mod tests {
         books.follow(0, &route, &api, &mut effects);
 
         let room = comic::Message::Room(iced_core::Size::new(800.0, 900.0), 1.0);
-        books.update(Message::Comic(room), &mut effects);
+        books.update(Message::Comic(99, comic::Message::Page(3)), &mut effects);
+        assert_eq!(books.comic.as_ref().unwrap().page, 0);
+        books.update(Message::Comic(1, room), &mut effects);
         assert_eq!((books.position, books.known), (0, 0));
         let right = Key::Named(key::Named::ArrowRight);
         let turn = books.key(&right, Modifiers::empty()).unwrap();

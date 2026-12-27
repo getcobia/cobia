@@ -88,12 +88,27 @@ fn current_book<'a>(books: &[&'a Book]) -> Option<&'a Book> {
         .or_else(|| books.iter().find(|b| !finished(b)).copied())
         .or_else(|| books.first().copied())
 }
+pub(super) fn many_languages<'a>(books: impl IntoIterator<Item = &'a Book>) -> bool {
+    books.into_iter().map(Book::spoken).collect::<std::collections::HashSet<_>>().len() > 1
+}
+
 /// A book's cover and what's under it: how far in, or which it is and whose.
 pub(super) fn book_tile<'a>(b: &'a Browsing, book: &'a Book, look: &Look) -> View<'a> {
-    let caption = book.progress().unwrap_or_else(|| {
-        let about: Vec<_> = book.volume().into_iter().chain(Some(book.byline())).filter(|s| !s.is_empty()).collect();
-        if about.is_empty() { "Not started".into() } else { about.join(" · ") }
-    });
+    book_tile_in(b, book, false, look)
+}
+
+pub(super) fn book_tile_in<'a>(b: &'a Browsing, book: &'a Book, show_language: bool, look: &Look) -> View<'a> {
+    let language = show_language.then(|| crate::player::tracks::language(book.language.as_deref())).flatten();
+    let caption = match (language, book.progress()) {
+        (Some(language), Some(progress)) => format!("{language} · {progress}"),
+        (Some(language), None) => language.into_owned(),
+        (None, Some(progress)) => progress,
+        (None, None) => {
+            let about: Vec<_> =
+                book.volume().into_iter().chain(Some(book.byline())).filter(|s| !s.is_empty()).collect();
+            if about.is_empty() { "Not started".into() } else { about.join(" · ") }
+        },
+    };
     tile(b, book, &[], book.title.as_str().into(), caption, Route::Book(book.id as u64), look)
 }
 
@@ -313,7 +328,7 @@ pub(super) fn books<'a>(b: &'a Browsing, name: &str, series: Option<&str>, look:
                 .boxed(),
         ],
     };
-    let many = books.iter().map(|b| b.spoken()).collect::<std::collections::HashSet<_>>().len() > 1;
+    let many = many_languages(books.iter().copied());
     let grid = layout::virtual_poster_grid(books.len(), height, move |i| {
         let book = books[i];
         let language = crate::player::tracks::language(book.language.as_deref()).filter(|_| many);

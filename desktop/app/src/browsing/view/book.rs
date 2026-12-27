@@ -4,7 +4,7 @@
 
 use iced_widget::{column, row};
 
-use super::library::{book_tile, related};
+use super::library::{book_tile_in, many_languages, related};
 use super::*;
 use crate::books;
 use crate::ui::icon::icon;
@@ -216,7 +216,9 @@ pub(super) fn book<'a>(app: &'a App, id: i64, look: &Look) -> View<'a> {
     if let Some((name, others)) =
         b.data(&Key::Books(card.library.clone())).and_then(|shelf| related(card, &shelf.books))
     {
-        let tiles = others.into_iter().map(|other| container(book_tile(b, other, look)).width(152).boxed()).collect();
+        let many = many_languages(std::iter::once(card).chain(others.iter().copied()));
+        let tiles =
+            others.into_iter().map(|other| container(book_tile_in(b, other, many, look)).width(152).boxed()).collect();
         page = page.push(section(name, shelf(b, format!("book/{id}/related"), tiles, look), look));
     }
 

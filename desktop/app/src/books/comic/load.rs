@@ -45,9 +45,8 @@ pub async fn page(api: &Api, path: &str, width: u32, had: Had) -> Result<Loaded,
             None => decode(bytes, width).await.ok_or(()),
         };
     }
-    if let Some(bytes) = fetch(api, path).await
-        && let Some(loaded) = decode(bytes, width).await
-    {
+    let bytes = fetch(api, path).await.ok_or(())?;
+    if let Some(loaded) = decode(bytes, width).await {
         return Ok(loaded);
     }
     // A format the app can't decode (AVIF): the server can, and makes a JPEG of it.

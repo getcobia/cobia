@@ -35,6 +35,8 @@ const LINE: f32 = 0.35;
 const AFTER: f32 = 420.0;
 /// Pages kept on either side of the one being read.
 const KEEP: usize = 8;
+/// How many thumbnails are kept decoded at once.
+const MAX_THUMBS: usize = 96;
 /// How many screens past the one on it a strip's pages are got.
 const AHEAD: usize = 6;
 /// How long a picture may take to get to the GPU, with nothing drawn for it until it has.
@@ -165,11 +167,13 @@ pub struct Comic {
     pub thumbs: HashMap<usize, Handle>,
     asked: HashSet<usize>,
     seen: Vec<usize>,
+    grid_at: Option<usize>,
     pub hover: Option<Hover>,
     pub drag: Option<usize>,
     pub menu: Option<Menu>,
     pub grid: bool,
     pointer: Instant,
+    cursor: Point,
     held: bool,
     /// Where the pointer was when the bars were put away, to not bring them back at once.
     hushed: Option<Point>,
@@ -205,11 +209,13 @@ impl Comic {
             thumbs: HashMap::new(),
             asked: HashSet::new(),
             seen: Vec::new(),
+            grid_at: None,
             hover: None,
             drag: None,
             menu: None,
             grid: false,
             pointer: Instant::now(),
+            cursor: Point::ORIGIN,
             held: false,
             hushed: None,
             next: None,
@@ -260,7 +266,7 @@ impl Comic {
     }
 
     pub fn chapter(&self, page: usize) -> Option<&Chapter> {
-        self.chapters.iter().take_while(|c| c.at <= page).last()
+        self.chapters.iter().take_while(|c| c.block <= page).last()
     }
 
     pub fn label(&self) -> String {
@@ -426,6 +432,7 @@ impl Comic {
                 self.go(model::view_of(&self.views, page));
             },
             Message::Tap(at) => {
+                self.cursor = at;
                 if self.bars() {
                     self.hushed = Some(at);
                 } else {
@@ -434,6 +441,7 @@ impl Comic {
                 }
             },
             Message::Poke(at) => {
+                self.cursor = at;
                 if self.hushed.is_none_or(|from| from.distance(at) > 12.0) {
                     self.hushed = None;
                     self.pointer = Instant::now();
@@ -446,7 +454,7 @@ impl Comic {
                 let k = z / from.z;
                 self.zoom = self.clamp(Zoom { z, x: at.x - (at.x - from.x) * k, y: at.y - (at.y - from.y) * k });
                 if self.zoom.z > 1.0 && from.z <= 1.0 {
-                    self.hushed = Some(at);
+                    self.hushed = Some(self.cursor);
                 }
             },
             Message::Whole => self.zoom = Zoom::WHOLE,
@@ -468,7 +476,8 @@ impl Comic {
             },
             Message::SeeThumb(page) => self.seen.push(page),
             Message::Thumb(page, handle) => match handle {
-                Some(handle) => _ = self.thumbs.insert(page, handle),
+                Some(handle) if self.asked.contains(&page) => _ = self.thumbs.insert(page, handle),
+                Some(_) => {},
                 None => _ = self.asked.remove(&page),
             },
             Message::Hover(hover) => self.hover = hover,
@@ -476,6 +485,9 @@ impl Comic {
             Message::Menu(menu) => self.menu = menu,
             Message::Grid(open) => {
                 self.grid = open;
+                if !open {
+                    self.grid_at = None;
+                }
                 self.menu = None;
             },
             Message::Layout(layout) => self.choose(|c| c.layout = Some(layout)),
@@ -578,16 +590,44 @@ impl Comic {
         let here = self.page;
         self.pictures.retain(|page, picture| picture.pending || laid_out.contains(page) || page.abs_diff(here) <= KEEP);
 
-        let peek =
-            self.drag.or(self.hover.map(|h| h.view)).and_then(|v| self.views.get(v)).into_iter().flatten().copied();
-        small.extend(self.seen.drain(..).chain(peek));
+        let peek: Vec<usize> = self
+            .drag
+            .or(self.hover.map(|h| h.view))
+            .and_then(|v| self.views.get(v))
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect();
+        if let Some(&last) = self.seen.last() {
+            self.grid_at = Some(last);
+        }
+        small.extend(self.seen.drain(..).chain(peek.iter().copied()));
         for page in small {
             if page < self.pages.len() && self.asked.insert(page) {
                 let wide = if self.pages[page].is_wide() { 2.0 } else { 1.0 };
                 out.push(Want::Thumb { page, width: (180.0 * wide * self.scale.min(2.0)) as u32 });
             }
         }
+        let mut anchors = vec![self.page];
+        anchors.extend(peek);
+        if self.grid {
+            anchors.extend(self.grid_at);
+        }
+        self.trim_thumbs(&anchors);
         out
+    }
+
+    fn trim_thumbs(&mut self, anchors: &[usize]) {
+        if self.asked.len() <= MAX_THUMBS && self.thumbs.len() <= MAX_THUMBS {
+            return;
+        }
+        let dist = |page: usize| anchors.iter().map(|&a| page.abs_diff(a)).min().unwrap_or(0);
+        let mut keep: Vec<usize> = self.asked.iter().copied().collect();
+        keep.sort_unstable_by_key(|&page| (dist(page), page));
+        keep.truncate(MAX_THUMBS);
+        let keep: HashSet<usize> = keep.into_iter().collect();
+        self.asked.retain(|page| keep.contains(page));
+        self.thumbs.retain(|page, _| keep.contains(page));
     }
 
     pub fn key(&self, key: &Key, modifiers: Modifiers, fullscreen: bool) -> Option<Message> {
@@ -848,5 +888,29 @@ mod tests {
         assert!(!c.bars());
         c.update(Message::Menu(Some(Menu::Settings)));
         assert!(c.bars());
+    }
+
+    #[test]
+    fn zooming_hushes_bars_at_the_window_pointer_and_thumbs_stay_bounded() {
+        let mut c = comic(&[(700, 1000); 200], false, 0, ROOM);
+        c.update(Message::Poke(Point::new(700.0, 400.0)));
+        c.update(Message::Zoom(2.0, Point::new(0.0, -50.0)));
+        assert!(!c.bars());
+        c.update(Message::Poke(Point::new(703.0, 402.0)));
+        assert!(!c.bars());
+        c.update(Message::Poke(Point::new(760.0, 402.0)));
+        assert!(c.bars());
+
+        c.update(Message::Grid(true));
+        for page in 0..160 {
+            c.update(Message::SeeThumb(page));
+            for want in c.wants() {
+                if let Want::Thumb { page, .. } = want {
+                    c.update(Message::Thumb(page, Some(Handle::from_rgba(1, 1, vec![0; 4]))));
+                }
+            }
+        }
+        assert!(c.thumbs.len() <= MAX_THUMBS);
+        assert!(c.asked.len() <= MAX_THUMBS);
     }
 }
