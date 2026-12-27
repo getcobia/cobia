@@ -464,6 +464,11 @@ impl Browsing {
         }
     }
 
+    /// Fetches the books of `library`, for what else there is beside one of them.
+    pub fn want_books(&mut self, library: &str, api: &Api, effects: &mut Vec<Effect>) {
+        self.ensure(Key::Books(library.into()), api, effects);
+    }
+
     fn ensure(&mut self, key: Key, api: &Api, effects: &mut Vec<Effect>) {
         let entry = self.cache.entry(key.clone()).or_default();
         if entry.pending || (!entry.dirty && (entry.data.is_some() || entry.error.is_some())) {

@@ -318,6 +318,23 @@ impl Book {
         self.format == "CBZ"
     }
 
+    /// Whoever wrote it: "A & B", or "A and 2 others".
+    pub fn byline(&self) -> String {
+        match self.authors.as_slice() {
+            [first, rest @ ..] if rest.len() > 1 => format!("{first} and {} others", rest.len()),
+            authors => authors.join(" & "),
+        }
+    }
+
+    /// How far into it someone is, if they've started it.
+    pub fn progress(&self) -> Option<String> {
+        let reading = self.reading.as_ref()?;
+        if reading.finished {
+            return Some("Read".into());
+        }
+        (reading.position > 0.0).then(|| format!("{}% read", (reading.progress * 100.0).floor() as i64))
+    }
+
     /// Which of its series it is: "Book 3", or "#3" for a comic, which may be a volume, an issue
     /// or a chapter.
     pub fn volume(&self) -> Option<String> {

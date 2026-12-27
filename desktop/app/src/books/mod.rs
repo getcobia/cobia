@@ -17,13 +17,15 @@ use iced_core::widget::operation::{self, Animation};
 use iced_widget::image::Handle;
 use model::{Document, Range};
 use serde::Deserialize;
-pub use view::view;
+pub use view::{quotes, view};
 
 use crate::api::{self, Api};
 use crate::app::{Effect, Message as AppMessage};
 use crate::platform::{Current, Desktop};
 use crate::route::Route;
 pub const SCROLL: &str = "book-reader";
+/// How many of a comic's pages its own page shows.
+const PREVIEWS: usize = 24;
 const SIZES: [f32; 8] = [15.0, 16.0, 17.0, 18.0, 20.0, 22.0, 24.0, 27.0];
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -41,7 +43,9 @@ pub struct Detail {
     pub pages: Option<f64>,
     pub rating: Option<f64>,
     pub size: u64,
+    pub provider: Option<String>,
     pub provider_url: Option<String>,
+    pub cover_tint: Option<String>,
     pub content: String,
     pub files: String,
     pub file: String,
@@ -83,6 +87,10 @@ pub enum Message {
     Document(i64, Result<Arc<Document>, api::Error>),
     Image(i64, String, Option<Handle>),
     Images(Vec<usize>),
+    /// A small picture of a comic's page, for the comic's own.
+    Thumb(i64, usize, Option<Handle>),
+    /// Reads a comic from one of its pages.
+    Page(usize),
     Scrolled(f32, f32),
     Viewport(f32),
     LaidOut,
@@ -113,7 +121,6 @@ pub enum Message {
     Saved(i64, i64, Result<(), api::Error>),
     Changed(i64, Result<(), api::Error>),
     Back,
-    Go(Route),
     Comic(comic::Message),
 }
 
@@ -122,6 +129,8 @@ pub struct Books {
     pub id: Option<i64>,
     api: Option<Api>,
     pub detail: Option<Arc<Detail>>,
+    /// The book shown before, which stays on screen while its page is left.
+    left: Option<Arc<Detail>>,
     pub document: Option<Arc<Document>>,
     pub error: Option<String>,
     pub notice: Option<String>,
@@ -146,6 +155,8 @@ pub struct Books {
     text_size: f32,
     pub images: HashMap<String, Handle>,
     pub image_requests: HashSet<String>,
+    pub thumbs: HashMap<usize, Handle>,
+    thumbs_asked: bool,
     pub metrics: Arc<Mutex<article::Metrics>>,
     loading: bool,
     reading: bool,
@@ -167,6 +178,7 @@ impl Default for Books {
             id: None,
             api: None,
             detail: None,
+            left: None,
             document: None,
             error: None,
             notice: None,
@@ -191,6 +203,8 @@ impl Default for Books {
             text_size: size,
             images: HashMap::new(),
             image_requests: HashSet::new(),
+            thumbs: HashMap::new(),
+            thumbs_asked: false,
             metrics: Default::default(),
             loading: false,
             reading: false,
@@ -228,6 +242,18 @@ impl Books {
         self.comic.as_ref().is_some_and(|comic| !comic.bars() && !comic.ended && !comic.grid)
     }
 
+    /// What's known about book `id`, if it's this one or the one before it.
+    pub fn about(&self, id: i64) -> Option<&Detail> {
+        [&self.detail, &self.left].into_iter().flatten().map(Arc::as_ref).find(|book| book.card.id == id)
+    }
+
+    /// The pages of a comic its own page shows: from a little before the one it's at.
+    pub fn previews(&self) -> std::ops::Range<usize> {
+        let count = self.document.as_ref().map_or(0, |doc| doc.blocks.len());
+        let from = self.position.saturating_sub(2).min(count.saturating_sub(PREVIEWS));
+        if self.detail.as_ref().is_some_and(|b| b.card.is_comic()) { from..(from + PREVIEWS).min(count) } else { 0..0 }
+    }
+
     pub fn quotes(&self) -> &[Quote] {
         self.detail.as_ref().map_or(&[], |b| b.quotes.as_slice())
     }
@@ -246,6 +272,7 @@ impl Books {
                 self.reload(effects);
             }
             self.focused = false;
+            self.thumbs_asked = false;
             if self.comic.take().is_some() && self.fullscreen {
                 effects.push(Effect::Window(crate::chrome::Action::Fullscreen(false)));
             }
@@ -255,6 +282,7 @@ impl Books {
             self.flush(effects);
             let size = self.text_size;
             let (paged, fullscreen) = (self.paged && reading, self.fullscreen);
+            let left = self.detail.take().or(self.left.take()).filter(|_| self.generation == generation);
             *self = Self {
                 generation,
                 id,
@@ -263,14 +291,20 @@ impl Books {
                 reading,
                 paged,
                 fullscreen,
+                left,
                 ..Self::default()
             };
             if id.is_some() {
                 self.reload(effects);
             }
         }
-        if reading && self.detail.is_some() && self.document.is_none() && !self.loading && self.error.is_none() {
+        let wanted = reading || self.detail.as_ref().is_some_and(|b| b.card.is_comic());
+        if wanted && self.detail.is_some() && self.document.is_none() && !self.loading && self.error.is_none() {
             self.load_document(effects);
+        }
+        if !reading && !self.thumbs_asked && !self.previews().is_empty() {
+            self.thumbs_asked = true;
+            self.fetch_thumbs(effects);
         }
         if reading && self.paged && self.comic.is_none() {
             self.open_comic(effects);
@@ -385,6 +419,17 @@ impl Books {
         }
     }
 
+    fn fetch_thumbs(&self, effects: &mut Vec<Effect>) {
+        let (Some(id), Some(api), Some(doc), Some(book)) = (self.id, &self.api, &self.document, &self.detail) else {
+            return;
+        };
+        for page in self.previews().filter(|i| !self.thumbs.contains_key(i)) {
+            let Some(src) = &doc.blocks[page].src else { continue };
+            let (api, path) = (api.clone(), model::file_url(&book.files, src));
+            self.request(effects, async move { Message::Thumb(id, page, comic::load::thumb(&api, &path, 240).await) });
+        }
+    }
+
     fn fetch_pages(&mut self, effects: &mut Vec<Effect>) {
         let (Some(comic), Some(api), Some(book)) = (&mut self.comic, self.api.clone(), self.detail.clone()) else {
             return;
@@ -475,6 +520,7 @@ impl Books {
             Message::Detail(id, _)
             | Message::Document(id, _)
             | Message::Image(id, _, _)
+            | Message::Thumb(id, _, _)
             | Message::Saved(id, _, _)
             | Message::Changed(id, _)
                 if Some(id) != self.id =>
@@ -530,6 +576,11 @@ impl Books {
                         self.fetch_image(key, path, effects);
                     }
                 }
+            },
+            Message::Thumb(_, page, handle) => self.thumbs.extend(handle.map(|handle| (page, handle))),
+            Message::Page(page) => {
+                self.observe(page);
+                return self.id.map(|id| Route::Read(id as u64, None));
             },
             Message::Viewport(height) => self.viewport = height,
             Message::Scrolled(y, height) => {
@@ -738,7 +789,6 @@ impl Books {
                 }
             },
             Message::Back => return self.id.map(|id| Route::Book(id as u64)),
-            Message::Go(route) => return Some(route),
             Message::Comic(message) => return self.update_comic(message, effects),
         }
         None
@@ -793,25 +843,34 @@ impl Books {
     pub fn preview(&mut self, scene: &str) {
         let blocks = (0..18).map(|at| serde_json::json!({"k":"img","at":at,"src":"page","w":1000,"h":1500}));
         let document: Document = serde_json::from_value(serde_json::json!({
-            "length": 18, "rtl": true, "blocks": blocks.collect::<Vec<_>>(),
+            "length": 18, "blocks": blocks.collect::<Vec<_>>(),
             "chapters": [{"title":"Chapter 1: The harbour","block":1,"at":1,"depth":0},{"title":"Chapter 2: Every light is a name","block":9,"at":9,"depth":0}],
         }))
         .expect("preview comic");
         let mut comic = comic::Comic::preview(&document, 5, |i| crate::ui::gallery::artwork(i as u32));
+        _ = comic.update(comic::Message::Layout(comic::model::Layout::Double));
         match scene {
             "comic-pages" => _ = comic.update(comic::Message::Grid(true)),
             "comic-settings" => _ = comic.update(comic::Message::Menu(Some(comic::Menu::Settings))),
             "comic-end" => _ = comic.update(comic::Message::Go(usize::MAX)),
             _ => {},
         }
+        self.thumbs = (0..18).map(|i| (i, crate::ui::gallery::artwork(i as u32))).collect();
+        self.document = Some(Arc::new(document));
         let card = serde_json::json!({"id":21,"library":"Books","title":"Paper Lanterns, Vol. 1","authors":["Mira Vale"],"series":"Paper Lanterns","seriesIndex":1,"format":"CBZ","length":18});
-        self.detail = Some(Arc::new(serde_json::from_value(card.clone()).expect("preview book")));
+        let mut detail = card.clone();
+        detail["coverTint"] = "150 90 170".into();
+        detail["genres"] = serde_json::json!(["Fantasy", "Drama"]);
+        detail["cover"] = "poster".into();
+        detail["reading"] = serde_json::json!({"position":4,"progress":0.22,"finished":false,"updatedAt":1});
+        self.detail = Some(Arc::new(serde_json::from_value(detail).expect("preview book")));
         let mut next = card;
         next["title"] = "Paper Lanterns, Vol. 2".into();
         comic.update(comic::Message::Next(serde_json::from_value(next).ok()));
         self.images.insert("next".into(), crate::ui::gallery::artwork(4));
         self.id = Some(21);
-        self.reading = true;
+        self.position = 4;
+        self.reading = scene != "book";
         self.paged = true;
         self.comic = Some(comic);
     }

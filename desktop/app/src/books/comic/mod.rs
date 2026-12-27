@@ -126,8 +126,8 @@ pub struct Comic {
     pub pages: Vec<Page>,
     pub chapters: Vec<Chapter>,
     length: usize,
-    /// How it says it's read.
-    rtl: bool,
+    /// Whether it was drawn as one long strip.
+    strip: bool,
     pub prefs: Prefs,
     pub views: Vec<Vec<usize>>,
     /// The page being read, and (in a strip) how far down it.
@@ -155,7 +155,6 @@ pub struct Comic {
     held: bool,
     /// Where the pointer was when the bars were put away, to not bring them back at once.
     hushed: Option<Point>,
-    pub opened: Instant,
     pub next: Option<Book>,
 }
 
@@ -170,8 +169,8 @@ impl Comic {
             path,
             chapters: doc.chapters.clone(),
             length: doc.length,
-            rtl: doc.rtl,
-            prefs: Prefs { layout: Layout::Single, rtl: doc.rtl, cover: true },
+            strip: doc.strip,
+            prefs: Prefs::new(Default::default(), doc.strip),
             views: Vec::new(),
             page,
             into: 0.0,
@@ -193,7 +192,6 @@ impl Comic {
             pointer: Instant::now(),
             held: false,
             hushed: None,
-            opened: Instant::now(),
             next: None,
             pages,
         };
@@ -258,13 +256,12 @@ impl Comic {
     /// Whether the bars are about to go, so frames have to keep coming until they have.
     pub fn animating(&self) -> bool {
         self.pointer.elapsed() < LINGER + Duration::from_millis(400)
-            || self.opened.elapsed() < Duration::from_millis(3400)
     }
 
     /// Lays the pages out again, staying where it's read to.
     fn lay_out(&mut self) {
         let chosen = self.kept.chosen.get(&self.key).copied().unwrap_or_default();
-        self.prefs = Prefs::new(chosen, self.rtl, model::is_strip(&self.pages), self.room);
+        self.prefs = Prefs::new(chosen, self.strip);
         self.views = model::views(&self.pages, self.prefs);
         self.zoom = Zoom::WHOLE;
         self.jumps += 1;
@@ -612,21 +609,26 @@ mod tests {
 
     const ROOM: Size = Size::new(1400.0, 900.0);
 
-    fn document(sizes: &[(u32, u32)], rtl: bool) -> Document {
+    fn document(sizes: &[(u32, u32)], strip: bool) -> Document {
         let blocks: Vec<_> = sizes
             .iter()
             .enumerate()
             .map(|(at, (w, h))| serde_json::json!({"k":"img","at":at,"src":format!("{at}.jpg"),"w":w,"h":h}))
             .collect();
         serde_json::from_value(serde_json::json!({
-            "length": sizes.len(), "rtl": rtl, "blocks": blocks,
+            "length": sizes.len(), "strip": strip, "blocks": blocks,
             "chapters": [{"title":"One","block":1,"at":1,"depth":0},{"title":"Two","block":5,"at":5,"depth":0}],
         }))
         .unwrap()
     }
 
-    fn comic(sizes: &[(u32, u32)], rtl: bool, position: usize, room: Size) -> Comic {
-        let mut comic = Comic::new(1, Some("Lanterns"), &document(sizes, rtl), position, None);
+    /// Read two pages at a time, unless it's a strip.
+    fn comic(sizes: &[(u32, u32)], strip: bool, position: usize, room: Size) -> Comic {
+        let mut comic = Comic::new(1, Some("Lanterns"), &document(sizes, strip), position, None);
+        assert_eq!(comic.prefs.layout, if strip { Layout::Strip } else { Layout::Single });
+        if !strip {
+            comic.update(Message::Layout(Layout::Double));
+        }
         comic.update(Message::Room(room, 1.0));
         comic
     }
@@ -638,8 +640,9 @@ mod tests {
 
     #[test]
     fn turns_the_way_it_reads_and_ends_after_the_last_page() {
-        let mut manga = comic(&[(700, 1000); 8], true, 0, ROOM);
-        assert_eq!((manga.prefs.layout, manga.label().as_str()), (Layout::Double, "1"));
+        let mut manga = comic(&[(700, 1000); 8], false, 0, ROOM);
+        manga.update(Message::Rtl(true));
+        assert_eq!(manga.label(), "1");
         press(&mut manga, key::Named::ArrowLeft);
         assert_eq!((manga.label().as_str(), manga.position()), ("2–3", 1));
         press(&mut manga, key::Named::ArrowRight);
@@ -664,7 +667,6 @@ mod tests {
     fn opens_where_it_was_left_and_a_finished_one_at_the_start() {
         assert_eq!(comic(&[(700, 1000); 8], false, 4, ROOM).label(), "4–5");
         assert_eq!(comic(&[(700, 1000); 8], false, 8, ROOM).label(), "1");
-        assert_eq!(comic(&[(700, 1000); 8], false, 4, Size::new(800.0, 900.0)).label(), "5");
     }
 
     #[test]
@@ -686,6 +688,7 @@ mod tests {
     #[test]
     fn strips_scroll_to_the_end() {
         let mut c = comic(&[(800, 4000); 3], true, 0, ROOM);
+        c.update(Message::Rtl(true));
         assert!(c.is_strip() && !c.rtl());
         c.update(Message::Scroll(c.tops[1] - 100.0));
         assert_eq!((c.page, c.position()), (1, 1));
@@ -784,12 +787,12 @@ mod tests {
     fn choices_are_kept_for_the_series() {
         let dir = crate::test_support::Directory::new("comic-choices");
         let path = dir.0.join("comics.json");
-        let open = |id, series| Comic::new(id, series, &document(&[(700, 1000); 4], true), 0, Some(path.clone()));
+        let open = |id, series| Comic::new(id, series, &document(&[(700, 1000); 4], false), 0, Some(path.clone()));
         let mut c = open(1, Some("Lanterns"));
-        c.update(Message::Rtl(false));
-        c.update(Message::Layout(Layout::Single));
-        assert!(!open(2, Some("LANTERNS")).prefs.rtl);
-        assert!(open(2, None).prefs.rtl);
+        c.update(Message::Rtl(true));
+        c.update(Message::Layout(Layout::Double));
+        assert_eq!(open(2, Some("LANTERNS")).prefs, c.prefs);
+        assert_eq!(open(2, None).prefs, Prefs::new(Default::default(), false));
     }
 
     #[test]

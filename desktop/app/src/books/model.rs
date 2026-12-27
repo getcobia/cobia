@@ -54,7 +54,7 @@ pub struct Document {
     pub chapters: Vec<Chapter>,
     pub blocks: Vec<Block>,
     #[serde(default)]
-    pub rtl: bool,
+    pub strip: bool,
     #[serde(default)]
     pub supplements: Vec<Vec<Block>>,
 }

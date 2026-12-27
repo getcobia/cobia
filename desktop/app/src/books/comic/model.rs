@@ -115,22 +115,12 @@ pub struct Prefs {
     pub cover: bool,
 }
 
-/// Drawn to be scrolled through: a good part of its pages are far taller than paper is.
-pub fn is_strip(pages: &[Page]) -> bool {
-    pages.iter().filter(|p| p.aspect < 0.45).count() * 3 > pages.len()
-}
-
 impl Prefs {
-    pub fn new(chosen: Chosen, rtl: bool, strip: bool, room: Size) -> Self {
-        let wide = room.width >= 700.0 && room.width > room.height * 1.15;
-        let suits = match (strip, wide) {
-            (true, _) => Layout::Strip,
-            (false, true) => Layout::Double,
-            (false, false) => Layout::Single,
-        };
+    /// A page at a time from left to right, or down a `strip`, until someone chooses otherwise.
+    pub fn new(chosen: Chosen, strip: bool) -> Self {
         Self {
-            layout: chosen.layout.unwrap_or(suits),
-            rtl: chosen.rtl.unwrap_or(rtl),
+            layout: chosen.layout.unwrap_or(if strip { Layout::Strip } else { Layout::Single }),
+            rtl: chosen.rtl.unwrap_or(false),
             cover: chosen.cover.unwrap_or(true),
         }
     }
@@ -301,16 +291,11 @@ mod tests {
 
     #[test]
     fn suits_the_comic_until_someone_chooses() {
-        let strips = [page(0.15), page(0.15), page(0.7)];
-        assert!(is_strip(&strips) && !is_strip(&[page(0.7), page(0.7), page(0.7)]) && !is_strip(&[]));
-        let (wide, tall) = (Size::new(1400.0, 900.0), Size::new(800.0, 900.0));
-        let layout = |chosen, strip, room| Prefs::new(chosen, true, strip, room).layout;
-        assert_eq!(layout(Chosen::default(), false, wide), Layout::Double);
-        assert_eq!(layout(Chosen::default(), false, tall), Layout::Single);
-        assert_eq!(layout(Chosen::default(), true, wide), Layout::Strip);
-        assert_eq!(layout(Chosen { layout: Some(Layout::Single), ..Chosen::default() }, true, wide), Layout::Single);
-        assert!(Prefs::new(Chosen::default(), true, false, wide).rtl);
-        assert!(!Prefs::new(Chosen { rtl: Some(false), ..Chosen::default() }, true, false, wide).rtl);
+        let page = Prefs { layout: Layout::Single, rtl: false, cover: true };
+        assert_eq!(Prefs::new(Chosen::default(), false), page);
+        assert_eq!(Prefs::new(Chosen::default(), true), Prefs { layout: Layout::Strip, ..page });
+        let chosen = Chosen { layout: Some(Layout::Double), rtl: Some(true), cover: None };
+        assert_eq!(Prefs::new(chosen, true), Prefs { layout: Layout::Double, rtl: true, cover: true });
     }
 
     #[test]

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use iced_core::Length::Fill;
-use iced_core::{Alignment, Border, Padding, Vector};
+use iced_core::{Alignment, Padding, Vector};
 use iced_widget::{Column, Element, Stack, Widget, column, container, image, row, scrollable, space};
 
 use super::model::{Appearance, Backdrop, Fit, Layout, StripWidth, label, view_of};
@@ -13,7 +13,7 @@ use crate::books::{Detail, Message as BookMessage};
 use crate::browsing::model::Book;
 use crate::route::Route;
 use crate::ui::controls::{button, divider, icon_button, menu_item, panel, segmented_fill, toggle};
-use crate::ui::icon::{Icon, icon};
+use crate::ui::icon::Icon;
 use crate::ui::popover::{Align, Place, Sheet, popover};
 use crate::ui::pressable::{Appearance as Pressed, Status, pressable};
 use crate::ui::squircle::{Paint, squircle};
@@ -62,9 +62,6 @@ pub fn view<'a>(
     let mut layers = vec![stage, dock.boxed()];
     if let Some(peek) = peek(comic, look) {
         layers.push(peek.map(BookMessage::Comic).boxed());
-    }
-    if let Some(hint) = hint(comic, look) {
-        layers.push(hint);
     }
     layers.push(top);
     if comic.grid {
@@ -217,30 +214,6 @@ fn peek<'a>(comic: &'a Comic, look: &Look) -> Option<Element<'a, Message>> {
     )
 }
 
-/// Says which way it reads when that isn't the usual one, as it's opened.
-fn hint<'a>(comic: &Comic, look: &Look) -> Option<Element<'a, BookMessage>> {
-    let t = comic.opened.elapsed().as_secs_f32();
-    if !comic.rtl() || t > 3.2 {
-        return None;
-    }
-    let alpha = ((3.2 - t) / 0.5).min(1.0);
-    let ink = look.ink_2.scale_alpha(alpha);
-    let fill = look.float.scale_alpha(0.92 * alpha);
-    let content = row![icon(Icon::ArrowLeft, 14.0).color(ink), text("Reads right to left", ty::XS, ink)]
-        .spacing(8)
-        .align_y(Alignment::Center);
-    Some(
-        container(container(content).padding([6, 14]).style(move |_| container::Style {
-            background: Some(fill.into()),
-            border: Border::default().rounded(14),
-            ..Default::default()
-        }))
-        .center_x(Fill)
-        .padding(Padding { top: BAR + 24.0, ..Padding::ZERO })
-        .boxed(),
-    )
-}
-
 fn contents<'a>(comic: &'a Comic, look: &Look) -> Element<'a, Message> {
     let here = comic.chapter(comic.page).map(|c| c.block);
     let list = comic.chapters.iter().map(|chapter| {
@@ -338,17 +311,17 @@ fn settings<'a>(comic: &Comic, look: &Look) -> Element<'a, Message> {
 fn end<'a>(comic: &'a Comic, book: &'a Detail, cover: Option<&'a image::Handle>, look: &Look) -> Element<'a, Message> {
     let next = comic.next.as_ref();
     let shown: &Book = next.unwrap_or(&book.card);
-    let art = crate::ui::tilt::art(cover.cloned(), 8.0, 1.5, look).flat();
+    let art = crate::ui::tilt::art(cover.cloned(), 12.0, 1.5, look).flat();
     let mut words = column![
-        text(if next.is_some() { "Up next" } else { "The end" }, ty::XS, look.ink_3),
-        text(&shown.title, ty::S15, look.ink).font(ty::MEDIUM),
+        text(if next.is_some() { "Up next" } else { "The end" }, ty::SM, look.ink_3),
+        text(&shown.title, ty::XL, look.ink).font(ty::SEMIBOLD),
     ]
-    .spacing(4)
+    .spacing(6)
     .width(Fill);
     if let Some(next) = next.filter(|b| b.length > 0) {
-        words = words.push(text(format!("{} pages", next.length), ty::XS, look.ink_3).boxed());
+        words = words.push(text(format!("{} pages", next.length), ty::SM, look.ink_3).boxed());
     }
-    let mut actions = Column::new().spacing(8).width(Fill);
+    let mut actions = Column::new().spacing(10).width(Fill);
     if let Some(next) = next {
         actions = actions.push(
             button("Read on", look)
@@ -362,16 +335,20 @@ fn end<'a>(comic: &'a Comic, book: &'a Detail, cover: Option<&'a image::Handle>,
     }
     let actions = actions.push(
         row![
-            button("Start over", look).icon(Icon::RotateCcw).fill().on_press(Message::Go(0)).boxed(),
-            button("Book details", look).fill().on_press(Message::Leave(Route::Book(book.card.id as u64))).boxed()
+            button("Start over", look).large().icon(Icon::RotateCcw).fill().on_press(Message::Go(0)).boxed(),
+            button("Book details", look)
+                .large()
+                .fill()
+                .on_press(Message::Leave(Route::Book(book.card.id as u64)))
+                .boxed()
         ]
         .spacing(8)
         .boxed(),
     );
     let content =
-        column![row![container(art).width(96).height(144), words].spacing(16).align_y(Alignment::Center), actions]
-            .spacing(20);
-    panel(content, 20.0, look).padding(20).width(352).boxed()
+        column![row![container(art).width(168).height(252), words].spacing(24).align_y(Alignment::Center), actions]
+            .spacing(24);
+    panel(content, 24.0, look).padding(24).width(512).boxed()
 }
 
 /// Every page small, a chapter at a time, to go straight to one.
