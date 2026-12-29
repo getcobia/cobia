@@ -1,7 +1,7 @@
 [package]
 name = "libplacebo-src"
 # The version of libplacebo it builds.
-version = "7.360.1"
+version = "7.387.0"
 edition = "2024"
 description = "A static libplacebo with only its OpenGL backend, for mpv"
 license = "AGPL-3.0-or-later"
