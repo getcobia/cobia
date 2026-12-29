@@ -91,7 +91,7 @@ never `cargo update`.
 ## Video
 
 Playback goes through libmpv (`mpv/`, over the hand-written bindings in `mpv-sys/`), linked
-statically from `native/mpv`: mpv 0.41.0 built with its OpenGL render API on EGL, VA-API through a
+statically from `native/mpv`: mpv 0.42.0 built with its OpenGL render API on EGL, VA-API through a
 DRM render node the app passes in, NVDEC, the PipeWire and ALSA outputs, and nothing else. It's
 patched to build without libass (`native/mpv/patches/no-libass.patch`), since rustyass renders text
 subtitles; mpv still draws bitmap ones like PGS. FFmpeg comes from `native/ffmpeg` with its `nvdec`
