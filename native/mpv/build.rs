@@ -75,8 +75,10 @@ fn main() {
     });
 
     let mut patches = vec!["patches/no-libass.patch"];
-    if os == "macos" {
-        patches.push("patches/gl-without-cocoa.patch");
+    match os.as_str() {
+        "macos" => patches.push("patches/gl-without-cocoa.patch"),
+        "windows" => patches.push("patches/d3d11vpp-helpers.patch"),
+        _ => {},
     }
     let url = "https://github.com/mpv-player/mpv.git";
     let tag = format!("v{VERSION}");

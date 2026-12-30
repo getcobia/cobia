@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Bindings to libmpv's `client.h`, `render.h`, `render_gl.h` and `stream_cb.h`, written by hand
-//! for the mpv in native/mpv (client API 2.5). Check them against the headers when moving it.
+//! for the mpv in native/mpv (client API 2.6). Check them against the headers when moving it.
 
 #![allow(non_camel_case_types)]
 
@@ -13,7 +13,7 @@ pub const fn mpv_make_version(major: c_ulong, minor: c_ulong) -> c_ulong {
     (major << 16) | minor
 }
 
-pub const MPV_CLIENT_API_VERSION: c_ulong = mpv_make_version(2, 5);
+pub const MPV_CLIENT_API_VERSION: c_ulong = mpv_make_version(2, 6);
 
 #[repr(C)]
 pub struct mpv_handle {

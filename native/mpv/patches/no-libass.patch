@@ -1,4 +1,4 @@
-Makes libass optional again (-Dlibass=disabled), against mpv v0.41.0.
+Makes libass optional again (-Dlibass=disabled), against mpv v0.42.0.
 
 Cobia renders text subtitles with rustyass, so its libmpv is built without libass. mpv made
 libass mandatory in 0b9ed9c2 (2020) and removed the OSD stub it used without it. With libass
@@ -19,11 +19,11 @@ sd_ass.c, update the version above, and write the result out with
 text at the top.
 
 diff --git a/meson.build b/meson.build
-index fb10be5..46c80f0 100644
+index b15f310..9d4c365 100644
 --- a/meson.build
 +++ b/meson.build
-@@ -29,7 +29,7 @@ libswscale = dependency('libswscale', version: '>= 7.5.100')
- libplacebo = dependency('libplacebo', version: '>=6.338.2',
+@@ -30,7 +30,7 @@ libswscale = dependency('libswscale', version: '>= 7.5.100')
+ libplacebo = dependency('libplacebo', version: '>=7.387.0',
                  default_options: ['default_library=static', 'demos=false'])
  
 -libass = dependency('libass', version: '>= 0.12.2')
@@ -31,7 +31,7 @@ index fb10be5..46c80f0 100644
  
  # the dependency order of libass -> ffmpeg is necessary due to
  # static linking symbol resolution between fontconfig and MinGW
-@@ -47,7 +47,7 @@ features = {
+@@ -48,7 +48,7 @@ features = {
      'debug': get_option('debug'),
      'ffmpeg': true,
      'gpl': get_option('gpl'),
@@ -40,8 +40,8 @@ index fb10be5..46c80f0 100644
      'libplacebo': true,
  }
  
-@@ -195,15 +195,12 @@ sources = files(
-     'stream/stream_slice.c',
+@@ -207,16 +207,12 @@ sources = files(
+     'stream/stream_env.c',
  
      ## Subtitles
 -    'sub/ass_mp.c',
@@ -52,16 +52,17 @@ index fb10be5..46c80f0 100644
      'sub/lavc_conv.c',
      'sub/osd.c',
 -    'sub/osd_libass.c',
+-    'sub/packer.c',
 -    'sub/sd_ass.c',
      'sub/sd_lavc.c',
  
      ## Video
-@@ -267,6 +264,12 @@ sources = files(
+@@ -281,6 +277,12 @@ sources = files(
      'ta/ta_utils.c',
  )
  
 +if features['libass']
-+    sources += files('sub/ass_mp.c', 'sub/osd_libass.c', 'sub/sd_ass.c')
++    sources += files('sub/ass_mp.c', 'sub/osd_libass.c', 'sub/packer.c', 'sub/sd_ass.c')
 +else
 +    sources += files('sub/osd_dummy.c')
 +endif
@@ -70,7 +71,7 @@ index fb10be5..46c80f0 100644
  # compiler stuff
  cc = meson.get_compiler('c')
 diff --git a/meson.options b/meson.options
-index 52782f7..839623d 100644
+index 3211082..64223d4 100644
 --- a/meson.options
 +++ b/meson.options
 @@ -9,6 +9,7 @@ option('disable-packet-pool', type: 'boolean', value: false, description: 'disab
@@ -80,24 +81,25 @@ index 52782f7..839623d 100644
 +option('libass', type: 'feature', value: 'enabled', description: 'libass (text subtitles and the OSD)')
  option('cplugins', type: 'feature', value: 'auto', description: 'C plugins')
  option('dvbin', type: 'feature', value: 'auto', description: 'DVB input module')
- option('dvdnav', type: 'feature', value: 'auto', description: 'dvdnav support')
+ option('dvda', type: 'feature', value: 'auto', description: 'DVD-Audio support (libdvdread)')
 diff --git a/player/command.c b/player/command.c
-index 96bc06a..cc3f5df 100644
+index 981fe47..81d0cea 100644
 --- a/player/command.c
 +++ b/player/command.c
-@@ -25,7 +25,11 @@
+@@ -25,9 +25,11 @@
  #include <math.h>
  #include <sys/types.h>
  
-+#include "config.h"
-+
+-#include "config.h" // for HAVE_SUBRANDR
++#include "config.h" // for HAVE_LIBASS, HAVE_SUBRANDR
+ 
 +#if HAVE_LIBASS
  #include <ass/ass.h>
 +#endif
- #include <libavutil/avstring.h>
- #include <libavutil/common.h>
- #include <libavutil/timecode.h>
-@@ -3754,7 +3758,11 @@ static int mp_property_ffmpeg(void *ctx, struct m_property *prop,
+ #if HAVE_SUBRANDR
+ #include <subrandr/subrandr.h>
+ #endif
+@@ -4038,7 +4040,11 @@ static int mp_property_ffmpeg(void *ctx, struct m_property *prop,
  static int mp_property_libass_version(void *ctx, struct m_property *prop,
                                        int action, void *arg)
  {
@@ -108,9 +110,9 @@ index 96bc06a..cc3f5df 100644
 +#endif
  }
  
- static int mp_property_platform(void *ctx, struct m_property *prop,
+ static int mp_property_libplacebo_version(void *ctx, struct m_property *prop,
 diff --git a/sub/dec_sub.c b/sub/dec_sub.c
-index 118221a..df26e08 100644
+index 33b3878..4d69602 100644
 --- a/sub/dec_sub.c
 +++ b/sub/dec_sub.c
 @@ -22,6 +22,7 @@
@@ -121,7 +123,7 @@ index 118221a..df26e08 100644
  #include "demux/demux.h"
  #include "demux/packet_pool.h"
  #include "sd.h"
-@@ -34,12 +35,16 @@
+@@ -34,7 +35,9 @@
  #include "misc/dispatch.h"
  #include "osdep/threads.h"
  
@@ -129,9 +131,12 @@ index 118221a..df26e08 100644
  extern const struct sd_functions sd_ass;
 +#endif
  extern const struct sd_functions sd_lavc;
- 
- static const struct sd_functions *const sd_list[] = {
-     &sd_lavc,
+ #if HAVE_SUBRANDR
+ extern const struct sd_functions sd_sbr;
+@@ -45,7 +48,9 @@ static const struct sd_functions *const sd_list[] = {
+ #if HAVE_SUBRANDR
+     &sd_sbr,
+ #endif
 +#if HAVE_LIBASS
      &sd_ass,
 +#endif
