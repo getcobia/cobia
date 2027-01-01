@@ -1205,13 +1205,26 @@ function RawConfig() {
     </Card>
   )
 }
-function Skipped() {
-  const { data } = useQuery({
-    queryKey: ['skipped'],
-    queryFn: async () => (await request(SkippedQuery)).skippedFiles,
-  })
+export const skippedQuery = {
+  queryKey: ['skipped'] as const,
+  queryFn: async () => (await request(SkippedQuery)).skippedFiles,
+}
+
+export function Skipped() {
+  const { data, errorUpdateCount, isFetching, refetch } = useQuery(skippedQuery)
   const { data: settings } = useSettings()
-  if (!data) return null
+  if (!data) {
+    // not isError: it turns false again while a retry runs, and the tab would go blank
+    if (!errorUpdateCount) return null
+    return (
+      <Card title="Skipped files">
+        <p role="alert" className="mb-3 text-sm text-danger">Couldn’t load skipped files.</p>
+        <Button disabled={isFetching} onClick={() => void refetch()}>
+          Retry
+        </Button>
+      </Card>
+    )
+  }
   const roots = new Map(settings?.libraries.map((l) => [l.name, l.resolvedPath ?? '']))
   const groups = new Map<string, typeof data>()
   for (const s of data) groups.set(s.reason, [...(groups.get(s.reason) ?? []), s])
